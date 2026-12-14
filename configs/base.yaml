@@ -1,0 +1,28 @@
+# Competition-wide settings (file names, audio format, metric, CV). Do not change per experiment.
+competition:
+  kaggle_slug: birdclef-2026
+  train_csv: train.csv
+  taxonomy_csv: taxonomy.csv
+  sample_submission: sample_submission.csv
+  train_audio_dir: train_audio
+  train_soundscapes_dir: train_soundscapes
+  soundscape_labels_csv: train_soundscapes_labels.csv
+  test_soundscapes_dir: test_soundscapes
+
+audio:
+  sample_rate: 32000     # train and test audio are 32 kHz ogg
+  segment_sec: 5         # prediction unit (a 1-minute test soundscape = 12 segments)
+
+metric:
+  # Macro-averaged ROC-AUC that skips classes with no true positive labels.
+  name: macro_auc_skip_empty
+  higher_is_better: true
+
+cv:
+  # Validation uses the expert-labeled train_soundscapes, which look like the hidden test set.
+  # train_audio (xeno-canto / iNaturalist) is always on the training side.
+  # Files are grouped by recording site (e.g. S05) so a site never spans train and validation.
+  n_splits: 5
+  seed: 42
+  group_by: site
+  folds_file: folds.csv   # created under paths.processed_root; never regenerate once created

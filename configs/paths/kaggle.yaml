@@ -1,0 +1,7 @@
+# For Kaggle notebooks.
+# Competition data is mounted at either /kaggle/input/<slug>/ or /kaggle/input/competitions/<slug>/;
+# if the configured path does not exist, the other one is tried automatically.
+paths:
+  data_root: /kaggle/input/birdclef-2026
+  processed_root: /kaggle/working/processed
+  output_root: /kaggle/working/outputs

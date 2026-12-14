@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Environment and secrets (never commit)
+.env
+.env.*
+kaggle.json
+*.pem
+
+# Competition data and anything derived from it (CC BY-NC-SA; redistribution to
+# non-participants is prohibited by the competition rules)
+data/*
+!data/.gitkeep
+*.ogg
+*.wav
+*.flac
+*.mp3
+*.npy
+*.npz
+*.parquet
+*.zip
+
+# Experiment artifacts (models, OOF predictions, feature caches, submissions)
+outputs/
+*.joblib
+*.pt
+*.pth
+*.ckpt
+*.onnx
+
+# Working folders for Kaggle jobs (contain account names)
+kaggle_jobs/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

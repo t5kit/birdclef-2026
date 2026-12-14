@@ -1,0 +1,5 @@
+# For a local machine. Relative paths are resolved from the repository root (where you run commands).
+paths:
+  data_root: data/raw            # competition data: train.csv, train_audio/, ...
+  processed_root: data/processed # folds.csv and feature caches
+  output_root: outputs           # per-experiment artifacts (model, OOF predictions, submission)
