@@ -19,6 +19,10 @@ Plan, decisions, and what worked / did not. Keep it free of data contents (count
   training. (Rationale: test data are soundscapes, not focal recordings.)
 - Keep the frozen folds even though they are unbalanced (see "Data and folds"). Always read
   `fold_scores` next to `cv_score` when comparing experiments.
+- Compute: CPU work (baseline, preprocessing for CPU models) runs locally; GPU work runs in
+  Kaggle Notebooks, where the data is already mounted (`--paths kaggle`). Competition data is
+  not copied to other cloud services. (Rationale: the full dataset is 16 GB / 46k files and fits
+  locally; Kaggle avoids a second copy and slow small-file reads from cloud drives.)
 
 ## Data and folds (2026-12-15)
 
