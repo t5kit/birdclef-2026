@@ -13,7 +13,9 @@ import pandas as pd
 import soundfile as sf
 
 SR = 32000
+# Label styles seen in the real taxonomy: letters+digits, digits only, digits+letters+digits.
 SPECIES = {"grhowl1": 700.0, "rufhor2": 2200.0, "1491113": 5200.0, "47158son16": 9000.0}
+PARTLY_LABELED_FILE = 5
 
 
 def _tone(freqs: list[float], seconds: float, rng: np.random.Generator) -> np.ndarray:
@@ -59,7 +61,9 @@ def make_fake_competition(root: Path, seed: int = 0) -> Path:
             )
     pd.DataFrame(rows).to_csv(root / "train.csv", index=False)
 
-    # Labeled soundscapes: 6 files at 3 sites, 4 segments of 5 s each.
+    # Labeled soundscapes: 6 files at 3 sites, 4 segments of 5 s each. Like the real file,
+    # every labeled segment appears on two identical rows, and one file is only partly
+    # labeled (its last two segments have no rows at all).
     label_rows = []
     for i in range(6):
         site = f"S0{i % 3 + 1}"
@@ -68,6 +72,8 @@ def make_fake_competition(root: Path, seed: int = 0) -> Path:
         for s in range(4):
             present = [n for n in names if rng.random() < 0.4] or [names[s % len(names)]]
             segments.append(_tone([SPECIES[n] for n in present], 5.0, rng))
+            if i == PARTLY_LABELED_FILE and s >= 2:
+                continue
             label_rows.append(
                 {
                     "filename": name,
@@ -77,7 +83,7 @@ def make_fake_competition(root: Path, seed: int = 0) -> Path:
                 }
             )
         _write(root / "train_soundscapes" / name, np.concatenate(segments))
-    pd.DataFrame(label_rows).to_csv(root / "train_soundscapes_labels.csv", index=False)
+    pd.DataFrame(label_rows * 2).to_csv(root / "train_soundscapes_labels.csv", index=False)
 
     for i in range(2):
         name = f"BC2026_Test_{i:04d}_S05_20250227_010002.ogg"

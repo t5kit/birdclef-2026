@@ -1,3 +1,4 @@
+import pandas as pd
 import pytest
 
 from birdclef.dataio.tables import parse_label_list, parse_soundscape_name, to_seconds
@@ -43,3 +44,30 @@ def test_folds_fall_back_to_files_when_few_sites():
     folds = make_folds(names, n_splits=5)
     assert folds["fold"].nunique() == 5
     check_no_group_leak(folds)
+
+
+def test_load_soundscape_labels_real_format(fake_env):
+    """Duplicate rows collapse to one segment; unlabeled segments are not invented."""
+    from fakes import PARTLY_LABELED_FILE, SPECIES
+
+    from birdclef.config import load_config
+    from birdclef.dataio.tables import load_soundscape_labels, multi_hot, species_list
+
+    cfg = load_config()
+    labels = load_soundscape_labels(cfg)
+    raw = pd.read_csv(cfg.data_path("soundscape_labels_csv"))
+
+    assert len(raw) == 2 * len(labels)  # every segment is on two identical rows
+    assert not labels.duplicated(["filename", "start_sec", "end_sec"]).any()
+
+    per_file = labels.groupby("filename").size().sort_index()
+    assert per_file.iloc[PARTLY_LABELED_FILE] == 2
+    assert (per_file.drop(per_file.index[PARTLY_LABELED_FILE]) == 4).all()
+
+    # Digits-only labels stay strings and map onto submission columns.
+    species = species_list(cfg)
+    assert species == list(SPECIES)
+    index = {s: i for i, s in enumerate(species)}
+    tokens = {t for ls in labels["labels"] for t in ls}
+    assert tokens <= set(species)
+    assert multi_hot(["1491113"], index)[index["1491113"]] == 1.0
