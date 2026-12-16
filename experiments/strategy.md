@@ -55,12 +55,64 @@ How to read CV here:
 - When fold 0 is held out, only about a third of the labeled soundscapes are left for training.
 - Fold 1 is small (43 segments, 11 species), so its score is noisy.
 
+## What the competition pages and forum say (checked 2026-12-16)
+
+Sources: the competition's Data and Evaluation pages, the official metric notebook
+(`metric/birdclef-roc-auc`), and public discussion threads (topic ids below, under
+`kaggle.com/competitions/birdclef-2026/discussion/<id>`).
+
+- The official metric pools all ~600 test files and averages per-species ROC-AUC over
+  species with at least one positive. `evaluation/metric.py` computes the same thing.
+- Data page: some species in the hidden test set have training examples only in the labeled
+  `train_soundscapes`, not in `train_audio`. Test recordings come from roughly the same sites;
+  only dates and times do not overlap.
+- Test sites (from public leaderboard probing, #704560): almost every labeled-train site also
+  appears in the test set. The largest site (40 of our 66 labeled files, i.e. our site fold 0)
+  is also the largest test site, at about 36% of test files rather than 65%.
+- The duplicated label rows were confirmed by the hosts and never removed (#681297).
+- Labels were pooled from longer expert annotations into 5-second windows; windows without
+  rows are unlabeled, not negative (#699193, #683633). We already treat them that way.
+- Validation was hard for everyone. The 1st place solution averaged two splits: one holding
+  out sites other than the largest one, and a greedy split that keeps at least one example of
+  each species in training (#704752). The 2nd place solution found local AUC on labeled
+  soundscapes correlated only weakly (about 0.2) with the leaderboard (#704399).
+
+Conclusion: grouping by site is stricter than the real task. When a site is held out, species
+seen only at that site lose all training examples, and the model can only predict a constant.
+That is why exp000's pooled CV (0.478) sits below every fold score.
+
+## Two yardsticks (decided 2026-12-16)
+
+- `folds.csv` (site folds) stays frozen and `cv_score` is still its pooled score, so old and
+  new runs remain comparable. It measures generalisation to unseen sites.
+- `folds_species.csv` (species-coverage folds, `make_species_folds`): grouped by file, each
+  species spread over as many folds as possible. Fold sizes are 137-164 segments. Also frozen.
+- For both, `results.jsonl` gets `scores.<scheme>` with `pooled`, `fold_mean`, and
+  `trainable` (pooled AUC over species that have a training example in every fold where they
+  are validated). Species folds make 66 of the 75 labeled species trainable (site folds: 57).
+  The other 9 occur in one file only and have no `train_audio`; no file-grouped split can
+  validate them.
+- Main number to compare experiments: `scores.species.trainable`; check `cv_score` and the
+  site `fold_scores` for regressions on unseen sites. Expect weak leaderboard correlation.
+- Known optimism: species folds group by file, not by day. 18 of 66 files have a file from
+  the same site and date in another fold, while test dates never overlap train dates. If the
+  species-fold score starts to look too good, a site+date grouping is the next step (needs
+  another change to `evaluation/`, so propose it first).
+
+exp000 on both yardsticks (same model, run c464265):
+
+| scheme  | pooled | fold mean | trainable (species) |
+|---------|--------|-----------|---------------------|
+| site    | 0.478  | 0.625     | 0.615 (57 / 75)     |
+| species | 0.662  | 0.781     | 0.740 (66 / 75)     |
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests
 - [x] Download data; check that CSV columns match `configs/base.yaml` and the parsers
 - [x] `birdclef split` and record the fold sizes here
-- [ ] exp000 baseline end to end; first late submission to confirm the notebook works
+- [x] exp000 baseline CV (local, CPU): site CV 0.478, species-fold trainable 0.740
+- [ ] exp000 first late submission to confirm the notebook works
 - [ ] Read top public solutions and pick a main approach (e.g. CNN on log-mel, exported for CPU)
 
 ## Ideas backlog
