@@ -106,13 +106,27 @@ exp000 on both yardsticks (same model, run c464265):
 | site    | 0.478  | 0.625     | 0.615 (57 / 75)     |
 | species | 0.662  | 0.781     | 0.740 (66 / 75)     |
 
+## Leaderboard (late submissions)
+
+The model is trained on Kaggle (`scripts/kaggle_job.py`, job `train-exp000`) so that the
+library versions match the scoring notebook.
+
+| date       | exp    | notebook                 | commit  | public  | private | species trainable |
+|------------|--------|--------------------------|---------|---------|---------|-------------------|
+| 2026-12-16 | exp000 | `submit-exp000` v1       | 97bdedb | 0.71515 | 0.70493 | 0.740             |
+
+- exp000 scores between the site-fold and species-fold pooled CV (0.478 / 0.662), closer to
+  the species folds. One point only: correlation is not known yet.
+- Notebook runtime check: 20 files in 8 s, so about 4 min for 600 files; about 3 min of
+  start-up goes to searching `/kaggle/input` for the model file (worth narrowing).
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests
 - [x] Download data; check that CSV columns match `configs/base.yaml` and the parsers
 - [x] `birdclef split` and record the fold sizes here
 - [x] exp000 baseline CV (local, CPU): site CV 0.478, species-fold trainable 0.740
-- [ ] exp000 first late submission to confirm the notebook works
+- [x] exp000 first late submission to confirm the notebook works: public 0.715, private 0.705
 - [ ] Read top public solutions and pick a main approach (e.g. CNN on log-mel, exported for CPU)
 
 ## Ideas backlog
