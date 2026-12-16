@@ -46,3 +46,11 @@ def test_split_is_frozen(fake_env, capsys):
     assert main(["split"]) == 0
     assert main(["split"]) == 0
     assert "frozen" in capsys.readouterr().out
+
+
+def test_train_no_cv_needs_no_folds(fake_env):
+    assert main(["preprocess", "--exp", "exp000"]) == 0
+    assert main(["train", "--exp", "exp000", "--no-cv"]) == 0
+    assert (fake_env / "outputs" / "exp000_melstats_logreg" / "model.joblib").exists()
+    assert not (fake_env / "processed" / "folds.csv").exists()
+    assert not (fake_env / "experiments" / "results.jsonl").exists()

@@ -90,11 +90,29 @@ def cross_validate(cfg: Config, d: dict[str, np.ndarray], fold_of: np.ndarray, t
     return {"scores": result, "oof": oof}
 
 
+def fit_final(cfg: Config, d: dict[str, np.ndarray] | None = None) -> Path:
+    """Fit on all train_audio crops and all labeled soundscape segments; save model.joblib."""
+    d = load_features(cfg) if d is None else d
+    final = build_model(cfg).fit(
+        np.concatenate([d["X_audio"], d["X_scape"]]), np.concatenate([d["Y_audio"], d["Y_scape"]])
+    )
+    out = cfg.experiment_dir / "model.joblib"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    bundle = {
+        "model": final,
+        "species": d["species"].tolist(),
+        "features": cfg["features"],
+        "audio": cfg["audio"],
+    }
+    joblib.dump(bundle, out)
+    print(f"[train] model -> {out}")
+    return out
+
+
 def run_cv(cfg: Config, *, log: bool = True) -> float | None:
     """CV on the site folds (cv_score, the main yardstick) and on the species folds."""
     t0 = time.time()
     d = load_features(cfg)
-    species = d["species"].tolist()
     out_dir = cfg.experiment_dir
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -111,14 +129,7 @@ def run_cv(cfg: Config, *, log: bool = True) -> float | None:
     cv = scores["site"]["pooled"]
     print(f"[train] CV ({cfg['metric']['name']}, site folds): {cv}")
 
-    final = build_model(cfg).fit(
-        np.concatenate([d["X_audio"], d["X_scape"]]), np.concatenate([d["Y_audio"], d["Y_scape"]])
-    )
-    joblib.dump(
-        {"model": final, "species": species, "features": cfg["features"], "audio": cfg["audio"]},
-        out_dir / "model.joblib",
-    )
-    print(f"[train] model -> {out_dir / 'model.joblib'}")
+    fit_final(cfg, d)
 
     if log:
         log_result(

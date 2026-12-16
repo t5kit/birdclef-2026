@@ -3,23 +3,25 @@
 This is a code competition: the submission is a Kaggle notebook that runs without internet,
 on CPU only, within 90 minutes.
 
-Approach:
+Approach (`scripts/kaggle_job.py`):
 
-- Build a wheel of this package (`uv build`; the configs are bundled inside the wheel) and upload
-  it, together with `outputs/<exp>/model.joblib`, as a private Kaggle Dataset.
-- Keep the notebook thin: install the wheel and call the CLI. No logic lives in the notebook,
-  so everything stays testable and diffable.
+- The model is built on Kaggle, not uploaded from a local machine, so it is pickled with the
+  same library versions that load it (a local scikit-learn / pandas can be newer than
+  Kaggle's).
+- `src/`, `configs/` and `pyproject.toml` are embedded in a generated `run.py` and unpacked on
+  Kaggle. No logic lives in the notebook, so everything stays testable and diffable.
+- Two private notebooks per experiment:
+  - `train-<exp>`: `birdclef preprocess` + `birdclef train --no-cv` on the mounted data;
+    its output (`model.joblib`) is the input of the next one.
+  - `submit-<exp>`: `birdclef predict` on `test_soundscapes/`. When the notebook is not being
+    scored, that folder is empty: it then times a run on 20 `train_soundscapes` files,
+    extrapolates to 600 files, and writes a header-only `submission.csv`.
 
-```python
-!pip install --no-index --no-deps /kaggle/input/<your-dataset>/birdclef_2026-*.whl
-!birdclef predict --paths kaggle --exp exp000 \
-    --model /kaggle/input/<your-dataset>/model.joblib \
-    --output /kaggle/working/submission.csv --n-jobs 4
+```bash
+uv run python scripts/kaggle_job.py push train-exp000     # wait until COMPLETE
+uv run python scripts/kaggle_job.py push submit-exp000
+uv run python scripts/kaggle_job.py output submit-exp000  # check job.log (versions, timing)
+uv run python scripts/kaggle_job.py submit submit-exp000 --yes   # after a human approves
 ```
 
-Notes:
-
-- `numpy`, `pandas`, `scipy`, `scikit-learn`, `pyyaml`, `joblib` and `soundfile` are available in
-  the standard Kaggle image; check before relying on anything else.
-- When the notebook is not being scored, `test_soundscapes/` is empty and a header-only
-  submission is written.
+`kaggle_jobs/` (generated notebooks, with your Kaggle user name) is git-ignored.

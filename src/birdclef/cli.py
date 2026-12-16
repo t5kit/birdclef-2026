@@ -3,7 +3,7 @@
   birdclef download [--all]             fetch competition data (CSVs only by default)
   birdclef split [--force]              build and freeze the CV folds (folds.csv, folds_species.csv)
   birdclef preprocess --exp <yaml>      audio -> feature cache
-  birdclef train --exp <yaml>           cross-validate, log the result, fit the final model
+  birdclef train --exp <yaml> [--no-cv] cross-validate, log the result, fit the final model
   birdclef predict --exp <yaml>         soundscapes folder -> submission.csv
   birdclef results                      list logged experiments
 
@@ -120,10 +120,13 @@ def cmd_preprocess(args: argparse.Namespace) -> int:
 
 
 def cmd_train(args: argparse.Namespace) -> int:
-    from birdclef.train import run_cv
+    from birdclef.train import fit_final, run_cv
 
     cfg = load_config(args.exp, paths=args.paths)
-    run_cv(cfg, log=not args.no_log)
+    if args.no_cv:
+        fit_final(cfg)  # no folds needed, nothing logged (e.g. building a model on Kaggle)
+    else:
+        run_cv(cfg, log=not args.no_log)
     return 0
 
 
@@ -184,7 +187,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, help="only the first N files (quick checks)")
     p.add_argument("--n-jobs", type=int, default=1)
     p.add_argument("--overwrite", action="store_true")
-    add("train", cmd_train, exp=True).add_argument("--no-log", action="store_true")
+    p = add("train", cmd_train, exp=True)
+    p.add_argument("--no-log", action="store_true")
+    p.add_argument("--no-cv", action="store_true", help="only fit and save the final model")
     p = add("predict", cmd_predict, exp=True)
     p.add_argument("--input", help="folder of .ogg soundscapes (default: test_soundscapes)")
     p.add_argument("--output", help="submission path (default: outputs/<exp>/submission.csv)")
