@@ -120,6 +120,50 @@ library versions match the scoring notebook.
 - Notebook runtime check: 20 files in 8 s, so about 4 min for 600 files; about 3 min of
   start-up goes to searching `/kaggle/input` for the model file (worth narrowing).
 
+## Top solutions (read 2026-12-16)
+
+Sources: the solution write-ups in the competition forum, topic ids 704752 (1st), 704399 (2nd),
+704420 (3rd), 704309 (4th), 704602 (5th), 704949 (6th), 704292 (7th), 704770 (8th),
+704887 (9th), 704271 (10th), 704264 (11th), 704404 (12th), 704864 (14th), 704609, 704834.
+Private LB of the winners: about 0.96. Our exp000: 0.705.
+
+What almost every top solution shares:
+
+- **Perch v2** (Google's bioacoustic model, Apache 2.0, on Kaggle Models as
+  `google/bird-vocalization-classifier`, with a `perch_v2_cpu` variant; ONNX exports exist).
+  It takes 5 s at 32 kHz and returns a 1536-d embedding plus logits for about 15k taxa.
+  It is used three ways:
+  1. Embeddings + a small head (linear, MLP, or a sequence model over the 12 windows of a
+     file). Public notebooks built this way scored about 0.93-0.95 on their own.
+  2. Native logits for the ~200 target species that Perch knows (watch for name mismatches,
+     e.g. taxonomy id 1595929 is `Pseudis limellum` in Perch).
+  3. As a teacher: CNNs on log-mel are trained to match Perch embeddings (cosine loss), then
+     fine-tuned. This was the main gain for most gold solutions.
+- **CNN SED models** on log-mel (EfficientNetV2-S, ECA-NFNet, RegNetY, SE-ResNeXt), 5 s
+  windows, often starting from BirdCLEF 2025 2nd place XC-pretrained weights. Exported to
+  OpenVINO or ONNX for CPU inference. Needs GPU to train.
+- **Labeled soundscapes in training**: mixed into batches at a small share, sometimes with a
+  reduced label weight (1st place caps the label sum at 0.5).
+- **Pseudo-labels on unlabeled soundscapes**, 1-3 rounds, soft labels, power-sharpened.
+  About +0.01-0.015 LB per round early on, then flat.
+- **Post-processing** (cheap, CPU only): site / hour (/ month) priors from labeled
+  soundscapes added in logit space with shrinkage to the global mean; temporal smoothing over
+  neighbouring windows; boost towards the per-file max; genus smoothing; rank blending of
+  models with different calibration. 9th place warns that priors stopped helping above
+  about 0.95.
+- **Validation** stayed weak for everyone. 1st place averaged a "hold out all but the
+  largest site" split and a greedy species-coverage split (close to our two yardsticks).
+- Extra Xeno-Canto / iNaturalist data mostly did not help, except for an Amphibia/Insecta
+  specialist.
+
+### Plan from here
+
+1. exp001: Perch v2 embeddings as a new feature, same per-species logistic regression.
+   CPU only. Expect the largest single jump.
+2. exp002: add Perch native logits for the species it covers (blend or as features).
+3. exp003: post-processing: site/hour priors, temporal smoothing, file-max boost.
+4. Later, with GPU (ask first): a Perch-distilled CNN SED model, then pseudo-labels.
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests
@@ -127,7 +171,8 @@ library versions match the scoring notebook.
 - [x] `birdclef split` and record the fold sizes here
 - [x] exp000 baseline CV (local, CPU): site CV 0.478, species-fold trainable 0.740
 - [x] exp000 first late submission to confirm the notebook works: public 0.715, private 0.705
-- [ ] Read top public solutions and pick a main approach (e.g. CNN on log-mel, exported for CPU)
+- [x] Read top public solutions and pick a main approach: Perch v2 embeddings first, then a
+  Perch-distilled CNN (see "Top solutions")
 
 ## Ideas backlog
 
