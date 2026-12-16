@@ -52,6 +52,8 @@ def _exp_jobs(exp: str, name: str) -> dict[str, Job]:
     return {
         f"train-{exp}": Job(
             description=f"Preprocess and fit the final {exp} model on Kaggle (no CV)",
+            # Kaggle's 4 CPUs are slow: preprocessing alone took 47 min for exp000.
+            timeout_sec=4 * 3600,
             commands=[
                 [*CLI, "preprocess", "--paths", "kaggle", "--exp", exp, "--n-jobs", "4"],
                 [*CLI, "train", "--paths", "kaggle", "--exp", exp, "--no-cv"],
@@ -148,7 +150,10 @@ def submit(exp, name):
 def main():
     t0 = time.time()
     with tarfile.open(fileobj=io.BytesIO(base64.b64decode(PAYLOAD)), mode="r:gz") as tar:
-        tar.extractall(WORK)
+        if hasattr(tarfile, "data_filter"):
+            tar.extractall(WORK, filter="data")
+        else:
+            tar.extractall(WORK)
     v = subprocess.run([sys.executable, "-c",
         "import sys, numpy, pandas, sklearn, scipy, soundfile, joblib, yaml; "
         "print('python', sys.version.split()[0], '| numpy', numpy.__version__, '| pandas', pandas.__version__, "
