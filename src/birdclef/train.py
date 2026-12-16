@@ -1,12 +1,15 @@
 """Cross-validation on the labeled soundscapes, then a final fit on everything.
 
 Per fold: train = all train_audio crops + labeled soundscape segments of the other folds,
-validation = labeled soundscape segments of this fold.
+validation = labeled soundscape segments of this fold. This runs for two fold assignments:
+the site folds (folds.csv, whose pooled score is `cv_score`) and the species-coverage folds
+(folds_species.csv). See experiments/strategy.md for how to read them.
 """
 
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import joblib
 import numpy as np
@@ -27,54 +30,102 @@ def load_features(cfg: Config) -> dict[str, np.ndarray]:
         return {k: data[k] for k in data.files}
 
 
-def segment_folds(cfg: Config, scape_file: np.ndarray) -> np.ndarray:
-    if not cfg.folds_csv.exists():
-        raise FileNotFoundError(f"{cfg.folds_csv} not found; run `birdclef split` first")
-    folds = pd.read_csv(cfg.folds_csv)
+def segment_folds(folds_csv: Path, scape_file: np.ndarray) -> np.ndarray:
+    if not folds_csv.exists():
+        raise FileNotFoundError(f"{folds_csv} not found; run `birdclef split` first")
+    folds = pd.read_csv(folds_csv)
     lookup = dict(zip(folds["filename"], folds["fold"], strict=True))
     return np.array([lookup.get(f, -1) for f in scape_file], dtype=int)
 
 
-def run_cv(cfg: Config, *, log: bool = True) -> float | None:
-    t0 = time.time()
-    d = load_features(cfg)
-    species = d["species"].tolist()
-    fold_of = segment_folds(cfg, d["scape_file"])
-    fold_ids = sorted(f for f in set(fold_of.tolist()) if f >= 0)
+def trainable_species(d: dict[str, np.ndarray], fold_of: np.ndarray) -> np.ndarray:
+    """Species with a training positive in every fold where they appear in validation.
 
+    A species that only occurs in the held-out fold (and has no train_audio) can only get a
+    constant prediction there, which drags the pooled AUC below 0.5 for reasons that have
+    nothing to do with the model. Scores restricted to these species avoid that.
+    """
+    audio_pos = d["Y_audio"].sum(axis=0) > 0
+    ok = np.ones(d["Y_scape"].shape[1], dtype=bool)
+    for k in sorted(set(fold_of.tolist()) - {-1}):
+        va, tr = fold_of == k, (fold_of != k) & (fold_of >= 0)
+        in_val = d["Y_scape"][va].sum(axis=0) > 0
+        in_train = audio_pos | (d["Y_scape"][tr].sum(axis=0) > 0)
+        ok &= ~in_val | in_train
+    return ok
+
+
+def cross_validate(cfg: Config, d: dict[str, np.ndarray], fold_of: np.ndarray, tag: str) -> dict:
+    """Out-of-fold predictions and scores for one fold assignment."""
+    fold_ids = sorted(f for f in set(fold_of.tolist()) if f >= 0)
     oof = np.full(d["Y_scape"].shape, np.nan, dtype=np.float32)
     fold_scores = []
     for k in fold_ids:
-        tr, va = fold_of != k, fold_of == k
+        tr, va = (fold_of != k) & (fold_of >= 0), fold_of == k
         X = np.concatenate([d["X_audio"], d["X_scape"][tr]])
         Y = np.concatenate([d["Y_audio"], d["Y_scape"][tr]])
         model = build_model(cfg).fit(X, Y)
         oof[va] = model.predict_proba(d["X_scape"][va])
         score = macro_auc_skip_empty(d["Y_scape"][va], oof[va])
         fold_scores.append(score)
-        print(f"[train] fold {k}: {score:.4f} ({va.sum()} segments)")
+        print(f"[train] {tag} fold {k}: {score:.4f} ({va.sum()} segments)")
 
     scored = fold_of >= 0
-    cv = macro_auc_skip_empty(d["Y_scape"][scored], oof[scored]) if fold_ids else None
-    print(f"[train] CV ({cfg['metric']['name']}): {cv}")
+    y, p = d["Y_scape"][scored], oof[scored]
+    pooled = macro_auc_skip_empty(y, p) if fold_ids else None
+    keep = trainable_species(d, fold_of) & (y.sum(axis=0) > 0)
+    trainable = macro_auc_skip_empty(y[:, keep], p[:, keep]) if keep.any() else None
+    result = {
+        "pooled": pooled,
+        "trainable": trainable,
+        "n_trainable": int(keep.sum()),
+        "n_scored": int((y.sum(axis=0) > 0).sum()),
+        "fold_mean": float(np.mean(fold_scores)) if fold_scores else None,
+        "fold_scores": fold_scores,
+    }
+    print(
+        f"[train] {tag} CV pooled {pooled} | trainable species "
+        f"{result['n_trainable']}/{result['n_scored']}: {trainable}"
+    )
+    return {"scores": result, "oof": oof}
+
+
+def run_cv(cfg: Config, *, log: bool = True) -> float | None:
+    """CV on the site folds (cv_score, the main yardstick) and on the species folds."""
+    t0 = time.time()
+    d = load_features(cfg)
+    species = d["species"].tolist()
+    out_dir = cfg.experiment_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    schemes = {"site": cfg.folds_csv, "species": cfg.species_folds_csv}
+    scores = {}
+    for tag, folds_csv in schemes.items():
+        fold_of = segment_folds(folds_csv, d["scape_file"])
+        res = cross_validate(cfg, d, fold_of, tag)
+        scores[tag] = res["scores"]
+        name = "oof.npz" if tag == "site" else f"oof_{tag}.npz"
+        np.savez_compressed(
+            out_dir / name, oof=res["oof"], fold=fold_of, scape_file=d["scape_file"]
+        )
+    cv = scores["site"]["pooled"]
+    print(f"[train] CV ({cfg['metric']['name']}, site folds): {cv}")
 
     final = build_model(cfg).fit(
         np.concatenate([d["X_audio"], d["X_scape"]]), np.concatenate([d["Y_audio"], d["Y_scape"]])
     )
-    out_dir = cfg.experiment_dir
-    out_dir.mkdir(parents=True, exist_ok=True)
     joblib.dump(
         {"model": final, "species": species, "features": cfg["features"], "audio": cfg["audio"]},
         out_dir / "model.joblib",
     )
-    np.savez_compressed(out_dir / "oof.npz", oof=oof, fold=fold_of, scape_file=d["scape_file"])
     print(f"[train] model -> {out_dir / 'model.joblib'}")
 
     if log:
         log_result(
             experiment=cfg.experiment_name,
             cv_score=cv,
-            fold_scores=fold_scores,
+            fold_scores=scores["site"]["fold_scores"],
+            scores=scores,
             config={k: cfg.get(k) for k in ("features", "model")},
             runtime_sec=round(time.time() - t0, 1),
         )

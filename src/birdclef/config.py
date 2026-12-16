@@ -130,6 +130,10 @@ class Config:
     def folds_csv(self) -> Path:
         return self.processed_root / self.raw["cv"]["folds_file"]
 
+    @property
+    def species_folds_csv(self) -> Path:
+        return self.processed_root / self.raw["cv"]["species_folds_file"]
+
     def data_path(self, key: str) -> Path:
         """Path under data_root for a file/folder name from the `competition` section."""
         return self.data_root / self.raw["competition"][key]

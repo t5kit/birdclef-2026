@@ -24,6 +24,12 @@ def test_end_to_end(fake_env):
     record = json.loads((fake_env / "experiments" / "results.jsonl").read_text().splitlines()[-1])
     assert record["experiment"] == "exp000_melstats_logreg"
     assert record["cv_score"] > 0.8  # pure tones are easy; a broken pipeline would be ~0.5
+    assert record["cv_score"] == record["scores"]["site"]["pooled"]
+    species = record["scores"]["species"]
+    assert species["trainable"] > 0.8
+    assert 0 < species["n_trainable"] <= species["n_scored"]
+    assert (fake_env / "processed" / "folds_species.csv").exists()
+    assert (fake_env / "outputs" / "exp000_melstats_logreg" / "oof_species.npz").exists()
 
     assert main(["predict", "--exp", "exp000"]) == 0
     sub = pd.read_csv(fake_env / "outputs" / "exp000_melstats_logreg" / "submission.csv")

@@ -26,3 +26,6 @@ cv:
   seed: 42
   group_by: site
   folds_file: folds.csv   # created under paths.processed_root; never regenerate once created
+  # Second yardstick: files grouped by file and spread so each species keeps training examples
+  # in as many folds as possible (test sites largely overlap train sites). Also frozen.
+  species_folds_file: folds_species.csv

@@ -1,7 +1,7 @@
 """Command line: birdclef <command>
 
   birdclef download [--all]             fetch competition data (CSVs only by default)
-  birdclef split [--force]              build and freeze the CV folds (folds.csv); run once
+  birdclef split [--force]              build and freeze the CV folds (folds.csv, folds_species.csv)
   birdclef preprocess --exp <yaml>      audio -> feature cache
   birdclef train --exp <yaml>           cross-validate, log the result, fit the final model
   birdclef predict --exp <yaml>         soundscapes folder -> submission.csv
@@ -63,28 +63,51 @@ def cmd_download(args: argparse.Namespace) -> int:
 
 
 def cmd_split(args: argparse.Namespace) -> int:
+    """Build each fold file that does not exist yet; existing ones are frozen."""
+    import pandas as pd
+
     from birdclef.dataio.tables import load_soundscape_labels
-    from birdclef.evaluation import check_no_group_leak, make_folds
+    from birdclef.evaluation import (
+        check_file_folds,
+        check_no_group_leak,
+        make_folds,
+        make_species_folds,
+    )
 
     cfg = load_config(paths=args.paths)
-    if cfg.folds_csv.exists() and not args.force:
-        print(f"Already exists (frozen): {cfg.folds_csv}")
-        return 0
-    labels = load_soundscape_labels(cfg)
     cv = cfg["cv"]
-    folds = make_folds(
-        labels["filename"].tolist(), n_splits=cv["n_splits"], group_by=cv["group_by"]
-    )
-    check_no_group_leak(folds)
-    cfg.folds_csv.parent.mkdir(parents=True, exist_ok=True)
-    folds.to_csv(cfg.folds_csv, index=False)
-    print(f"Created {cfg.folds_csv}")
-    seg = labels.merge(folds, on="filename")
-    print(
-        seg.groupby("fold")
-        .agg(files=("filename", "nunique"), segments=("filename", "size"))
-        .to_string()
-    )
+    labels = load_soundscape_labels(cfg)
+
+    def by_site() -> pd.DataFrame:
+        folds = make_folds(
+            labels["filename"].tolist(), n_splits=cv["n_splits"], group_by=cv["group_by"]
+        )
+        check_no_group_leak(folds)
+        return folds
+
+    def by_species() -> pd.DataFrame:
+        folds = make_species_folds(labels, n_splits=cv["n_splits"])
+        check_file_folds(folds)
+        return folds
+
+    for path, build in ((cfg.folds_csv, by_site), (cfg.species_folds_csv, by_species)):
+        if path.exists() and not args.force:
+            print(f"Already exists (frozen): {path}")
+            continue
+        folds = build()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        folds.to_csv(path, index=False)
+        print(f"Created {path}")
+        seg = labels.merge(folds, on="filename")
+        print(
+            seg.groupby("fold")
+            .agg(
+                files=("filename", "nunique"),
+                sites=("site", "nunique"),
+                segments=("filename", "size"),
+            )
+            .to_string()
+        )
     return 0
 
 
@@ -125,10 +148,16 @@ def cmd_results(args: argparse.Namespace) -> int:
     if not rows:
         print("No results yet (experiments/results.jsonl)")
         return 0
+
+    def fmt(value) -> str:
+        return "  -   " if value is None else f"{value:.4f}"
+
+    print("CV = site folds, pooled. SP = species folds, trainable species only.")
     for r in rows:
-        cv = "-" if r["cv_score"] is None else f"{r['cv_score']:.4f}"
+        sp = ((r.get("scores") or {}).get("species") or {}).get("trainable")
         print(
-            f"{r['timestamp']}  {r['experiment']:<36} {r['status']:<10} CV {cv}  {r.get('git_commit') or ''}"
+            f"{r['timestamp']}  {r['experiment']:<36} {r['status']:<10} "
+            f"CV {fmt(r['cv_score'])}  SP {fmt(sp)}  {r.get('git_commit') or ''}"
         )
     return 0
 
