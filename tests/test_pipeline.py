@@ -145,3 +145,29 @@ def test_portable_model_matches(fake_env):
     a, b = pd.read_csv(out / "a.csv"), pd.read_csv(out / "b.csv")
     assert (a["row_id"] == b["row_id"]).all()
     np.testing.assert_allclose(a.iloc[:, 1:].to_numpy(), b.iloc[:, 1:].to_numpy(), atol=1e-5)
+
+
+def test_logit_blend_and_portable_copy():
+    """logit_weight adds given logits for covered species; PortableLogReg does the same."""
+    from birdclef.models.melstats_logreg import MelStatsLogReg, PortableLogReg
+
+    rng = np.random.default_rng(0)
+    n, n_species = 300, 3
+    Y = (rng.random((n, n_species)) < 0.3).astype(np.float32)
+    emb = rng.normal(size=(n, 5)) + Y[:, :1]
+    logits = np.where(Y > 0, 3.0, -3.0) + rng.normal(size=(n, n_species))
+    logits[:, 2] = 0.0  # species 2 is not covered by the logits
+    X = np.concatenate([emb, logits], axis=1)
+
+    plain = MelStatsLogReg(columns=[0, 5]).fit(X, Y)
+    blend = MelStatsLogReg(columns=[0, 5], logit_columns=[5, 8], logit_weight=2.0).fit(X, Y)
+    assert blend.known_.tolist() == [True, True, False]
+    p_plain, p_blend = plain.predict_proba(X), blend.predict_proba(X)
+    # Not covered: same ranking as without the blend.
+    assert (
+        np.argsort(p_blend[:, 2], kind="stable") == np.argsort(p_plain[:, 2], kind="stable")
+    ).all()
+    assert not np.allclose(p_blend[:, 1], p_plain[:, 1])
+    np.testing.assert_allclose(
+        PortableLogReg(blend.to_arrays()).predict_proba(X), p_blend, atol=1e-5
+    )

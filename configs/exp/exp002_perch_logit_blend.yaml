@@ -1,0 +1,24 @@
+# exp001 with one change: blend in Perch's own logits for the target species it covers
+# (204 of 234; feature columns 1536+): (logreg logit + 8 * Perch logit) / 9.
+# Same feature cache as exp001, so no new preprocessing.
+# The weight was picked from {1, 2, 4, 8, 16} on exp001's out-of-fold predictions
+# (4-16 are all close; 8 was best on both fold schemes), so the CV is slightly optimistic.
+experiment:
+  name: exp002_perch_logit_blend
+  description: exp001 + Perch logits blended in logit space (weight 8)
+
+features:
+  name: perch
+  batch_size: 32
+  max_crops_per_file: 3
+  use_secondary_labels: true
+
+model:
+  type: logreg
+  params:
+    C: 0.5
+    max_iter: 500
+    n_jobs: -1
+    columns: [0, 1536]          # the embedding
+    logit_columns: [1536, 1770] # Perch logits, one column per target species (0 = not covered)
+    logit_weight: 8.0

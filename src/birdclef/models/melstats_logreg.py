@@ -12,8 +12,37 @@ def _fit_one(X: np.ndarray, y: np.ndarray, C: float, max_iter: int):
     return LogisticRegression(C=C, max_iter=max_iter, class_weight="balanced").fit(X, y)
 
 
+def _logit(p: np.ndarray) -> np.ndarray:
+    p = np.clip(np.asarray(p, dtype=np.float64), 1e-30, 1 - 1e-7)
+    return np.log(p / (1 - p))
+
+
+def _sigmoid(z: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(z, -50, 50)))
+
+
+def add_logits(
+    z: np.ndarray, X: np.ndarray, logit_columns, weight: float, known: np.ndarray
+) -> np.ndarray:
+    """Weighted mean of z and a feature block of per-species logits (weights 1 and `weight`).
+
+    Species the block does not cover keep z / (1 + weight). Dividing by (1 + weight) changes no
+    ranking, but keeps the result small enough that float32 probabilities do not saturate to
+    exactly 0 or 1 (ties there cost AUC).
+    """
+    lo, hi = (int(c) for c in logit_columns)
+    extra = np.asarray(X[:, lo:hi], dtype=np.float64)
+    return (z + weight * np.where(known, extra, 0.0)) / (1.0 + weight)
+
+
 class MelStatsLogReg:
-    """`columns: [start, stop]` uses only that slice of the features (e.g. Perch's embedding)."""
+    """One logistic regression per species, optionally blended with given logits.
+
+    - `columns: [start, stop]` uses only that slice of the features (e.g. Perch's embedding).
+    - `logit_columns: [start, stop]` + `logit_weight: w` blends the model's logit with those
+      columns (one per species, e.g. Perch's own logits): (z + w * column) / (1 + w).
+      Species whose column is zero in all training rows (not covered) keep their ranking.
+    """
 
     def __init__(
         self,
@@ -21,15 +50,18 @@ class MelStatsLogReg:
         max_iter: int = 500,
         n_jobs: int = 1,
         columns: list[int] | None = None,
+        logit_columns: list[int] | None = None,
+        logit_weight: float = 0.0,
     ) -> None:
         self.C, self.max_iter, self.n_jobs = C, max_iter, n_jobs
         self.columns = columns
+        self.logit_columns, self.logit_weight = logit_columns, logit_weight
 
     def _select(self, X: np.ndarray) -> np.ndarray:
         return X if self.columns is None else X[:, self.columns[0] : self.columns[1]]
 
     def fit(self, X: np.ndarray, Y: np.ndarray) -> MelStatsLogReg:
-        X = self._select(X)
+        X_full, X = X, self._select(X)
         self.scaler_ = StandardScaler().fit(X)
         Xs = self.scaler_.transform(X)
         Yb = (np.asarray(Y) > 0.5).astype(int)
@@ -41,6 +73,9 @@ class MelStatsLogReg:
         self.models_ = dict(zip(fittable, fitted, strict=True))
         # Species never (or always) seen in training get a constant prior.
         self.prior_ = Yb.mean(axis=0).astype(np.float32)
+        if self.logit_columns is not None:
+            lo, hi = self.logit_columns
+            self.known_ = np.abs(X_full[:, lo:hi]).max(axis=0) > 0
         return self
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
@@ -48,7 +83,10 @@ class MelStatsLogReg:
         out = np.tile(self.prior_, (len(Xs), 1))
         for j, model in self.models_.items():
             out[:, j] = model.predict_proba(Xs)[:, 1]
-        return out
+        if self.logit_columns is None or not self.logit_weight:
+            return out
+        z = add_logits(_logit(out), X, self.logit_columns, self.logit_weight, self.known_)
+        return _sigmoid(z).astype(np.float32)
 
     def to_arrays(self) -> dict[str, np.ndarray]:
         """Plain arrays that PortableLogReg needs (no scikit-learn objects)."""
@@ -60,7 +98,15 @@ class MelStatsLogReg:
         fitted = np.zeros(n_species, dtype=bool)
         fitted[list(self.models_)] = True
         cols = np.array(self.columns if self.columns is not None else [0, dim], dtype=np.int64)
+        blend = {}
+        if self.logit_columns is not None and self.logit_weight:
+            blend = {
+                "logit_columns": np.array(self.logit_columns, dtype=np.int64),
+                "logit_weight": np.array(self.logit_weight, dtype=np.float64),
+                "known": self.known_,
+            }
         return {
+            **blend,
             "mean": self.scaler_.mean_,
             "scale": self.scaler_.scale_,
             "W": W,
@@ -86,6 +132,16 @@ class PortableLogReg:
         lo, hi = (int(c) for c in a["columns"])
         Xs = (np.asarray(X, dtype=np.float64)[:, lo:hi] - a["mean"]) / a["scale"]
         z = Xs @ a["W"].T + a["b"]
-        out = 1.0 / (1.0 + np.exp(-np.clip(z, -50, 50)))
+        out = _sigmoid(z)
         out[:, ~a["fitted"]] = a["prior"][~a["fitted"]]
+        if "logit_columns" in a:
+            # Same steps as MelStatsLogReg: float32 probabilities, back to logits, blend.
+            z = add_logits(
+                _logit(out.astype(np.float32)),
+                X,
+                a["logit_columns"],
+                float(a["logit_weight"]),
+                a["known"],
+            )
+            out = _sigmoid(z)
         return out.astype(np.float32)

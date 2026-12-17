@@ -194,6 +194,26 @@ The 204 Perch logits for the target species are stored in the same cache for exp
 - Kaggle runs only inference: the model is trained locally and shipped as `model.npz` (plain
   numpy arrays + JSON meta, no sklearn pickle), so library versions cannot drift.
 
+## exp002: blend in Perch's own logits (2026-12-17)
+
+Change from exp001: for the 204 target species Perch knows, the output logit is
+(logreg logit + 8 * Perch logit) / 9. Same feature cache, no new preprocessing.
+
+| scheme  | pooled | fold mean | trainable (species) | exp001 trainable |
+|---------|--------|-----------|---------------------|------------------|
+| site    | 0.648  | 0.787     | 0.839 (57 / 75)     | 0.782            |
+| species | 0.793  | 0.877     | 0.889 (66 / 75)     | 0.854            |
+
+- Every fold of both schemes improved or stayed level (site fold 2: 0.582 -> 0.585).
+- The weight was picked from {1, 2, 4, 8, 16} on exp001's out-of-fold predictions (4-16 are
+  within 0.005 of each other), so these CV numbers are slightly optimistic. Perch's logits
+  alone: site trainable 0.820, species trainable 0.859, below the blend.
+- Lesson (first run, logged in `results.jsonl` at 0.633 / 0.871): adding 8 * logit without
+  dividing gave logits up to about +-100, and the float32 probabilities saturated to exactly
+  0 or 1, so many rows tied and AUC dropped. Dividing by (1 + weight) keeps the ranking and
+  avoids it. The plain logreg can saturate the same way (sklearn probability stored as
+  float32); worth checking with an exp that outputs a scaled logit.
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests
@@ -205,9 +225,12 @@ The 204 Perch logits for the target species are stored in the same cache for exp
   Perch-distilled CNN (see "Top solutions")
 - [x] exp001 Perch v2 embeddings (local, CPU): site CV 0.604, species-fold trainable 0.854
 - [x] exp001 late submission: public 0.841, private 0.836
+- [x] exp002 Perch logit blend (local, CPU): site CV 0.648, species-fold trainable 0.889
+- [ ] exp002 late submission
 
 ## Ideas backlog
 
 - Pretrained bioacoustic embeddings (check licenses: must allow commercial use per the rules)
 - Pseudo-labeling the unlabeled soundscapes
+- Check float32 probability saturation in the plain logreg (ties at 0 / 1)
 - Site/time-of-day priors from soundscape file names
