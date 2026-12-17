@@ -171,3 +171,17 @@ def test_logit_blend_and_portable_copy():
     np.testing.assert_allclose(
         PortableLogReg(blend.to_arrays()).predict_proba(X), p_blend, atol=1e-5
     )
+
+
+def test_postprocess_file():
+    from birdclef.postprocess import postprocess_file
+
+    p = np.array([[0.9, 0.1], [0.2, 0.1], [0.1, 0.1]], dtype=np.float32)
+    ends = np.array([15.0, 5.0, 10.0])  # out of order on purpose
+    assert postprocess_file(p, ends, segment_sec=5) is p  # nothing configured
+    out = postprocess_file(p, ends, segment_sec=5, smooth=0.2, file_max=0.5)
+    assert out.shape == p.shape and out.dtype == np.float32
+    # The window at 10 s sits next to the strong one at 15 s and moves up the most.
+    assert out[2, 0] > p[2, 0] and out[2, 0] - p[2, 0] > out[1, 0] - p[1, 0]
+    np.testing.assert_allclose(out[:, 1], 0.1, atol=1e-6)  # a constant species stays put
+    assert out.max() <= p.max() + 1e-6  # weighted means only: no saturation

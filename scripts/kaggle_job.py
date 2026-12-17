@@ -153,6 +153,7 @@ JOBS: dict[str, Job] = {
     **_exp_jobs("exp000", "exp000_melstats_logreg"),
     **_local_model_job("exp001", "exp001_perch_logreg"),
     **_local_model_job("exp002", "exp002_perch_logit_blend"),
+    **_local_model_job("exp003", "exp003_postprocess"),
     "probe-onnx": Job(
         description="Time Perch v2 (ONNX Runtime) on real soundscapes on Kaggle's CPUs",
         datasets=[PERCH_ONNX_DATASET, WHEELS_DATASET],

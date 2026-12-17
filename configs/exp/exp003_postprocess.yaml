@@ -1,0 +1,29 @@
+# exp002 with one change: post-processing within each soundscape file (src/birdclef/postprocess.py).
+# - smooth 0.2: each 5 s window's logit moves 20% towards the mean of its neighbours.
+# - file_max 0.5: then (logit + 0.5 * file max logit) / 1.5, per species.
+# Chosen on exp002's out-of-fold predictions from smooth {0, 0.2, 0.33, 0.5} x
+# file_max {0, 0.25, 0.5, 1}; 0.2 / 0.5 was best or within 0.001 of best on both fold schemes,
+# so the CV is slightly optimistic. Same feature cache as exp001.
+experiment:
+  name: exp003_postprocess
+  description: exp002 + temporal smoothing and file-max boost per soundscape file
+
+features:
+  name: perch
+  batch_size: 32
+  max_crops_per_file: 3
+  use_secondary_labels: true
+
+model:
+  type: logreg
+  params:
+    C: 0.5
+    max_iter: 500
+    n_jobs: -1
+    columns: [0, 1536]
+    logit_columns: [1536, 1770]
+    logit_weight: 8.0
+
+postprocess:
+  smooth: 0.2
+  file_max: 0.5

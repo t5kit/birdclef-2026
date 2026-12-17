@@ -1,7 +1,8 @@
 """Cross-validation on the labeled soundscapes, then a final fit on everything.
 
 Per fold: train = all train_audio crops + labeled soundscape segments of the other folds,
-validation = labeled soundscape segments of this fold. This runs for two fold assignments:
+validation = labeled soundscape segments of this fold, post-processed per file as in predict.
+This runs for two fold assignments:
 the site folds (folds.csv, whose pooled score is `cv_score`) and the species-coverage folds
 (folds_species.csv). See experiments/strategy.md for how to read them.
 """
@@ -19,6 +20,7 @@ import pandas as pd
 from birdclef.config import Config
 from birdclef.evaluation import macro_auc_skip_empty
 from birdclef.models import build_model
+from birdclef.postprocess import postprocess
 from birdclef.preprocess import feature_cache_path
 from birdclef.tracking import log_result
 
@@ -66,7 +68,13 @@ def cross_validate(cfg: Config, d: dict[str, np.ndarray], fold_of: np.ndarray, t
         X = np.concatenate([d["X_audio"], d["X_scape"][tr]])
         Y = np.concatenate([d["Y_audio"], d["Y_scape"][tr]])
         model = build_model(cfg).fit(X, Y)
-        oof[va] = model.predict_proba(d["X_scape"][va])
+        oof[va] = postprocess(
+            model.predict_proba(d["X_scape"][va]),
+            d["scape_file"][va],
+            d["scape_end"][va],
+            cfg.get("postprocess"),
+            cfg["audio"]["segment_sec"],
+        )
         score = macro_auc_skip_empty(d["Y_scape"][va], oof[va])
         fold_scores.append(score)
         print(f"[train] {tag} fold {k}: {score:.4f} ({va.sum()} segments)")
@@ -104,6 +112,7 @@ def fit_final(cfg: Config, d: dict[str, np.ndarray] | None = None) -> Path:
         "species": d["species"].tolist(),
         "features": cfg["features"],
         "audio": cfg["audio"],
+        "postprocess": cfg.get("postprocess") or {},
     }
     joblib.dump(bundle, out)
     print(f"[train] model -> {out}")
@@ -115,7 +124,7 @@ def fit_final(cfg: Config, d: dict[str, np.ndarray] | None = None) -> Path:
 
 def save_portable(path: Path, arrays: dict[str, np.ndarray], bundle: dict) -> Path:
     """Model as plain arrays + JSON metadata: loads with any numpy, no pickle."""
-    meta = {k: bundle[k] for k in ("species", "features", "audio")}
+    meta = {k: bundle[k] for k in ("species", "features", "audio", "postprocess")}
     np.savez(path, meta=np.array(json.dumps(meta)), **arrays)
     return path
 
@@ -148,7 +157,7 @@ def run_cv(cfg: Config, *, log: bool = True) -> float | None:
             cv_score=cv,
             fold_scores=scores["site"]["fold_scores"],
             scores=scores,
-            config={k: cfg.get(k) for k in ("features", "model")},
+            config={k: cfg.get(k) for k in ("features", "model", "postprocess") if cfg.get(k)},
             runtime_sec=round(time.time() - t0, 1),
         )
     return cv

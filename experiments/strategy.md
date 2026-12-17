@@ -217,6 +217,25 @@ Change from exp001: for the 204 target species Perch knows, the output logit is
   avoids it. The plain logreg can saturate the same way (sklearn probability stored as
   float32); worth checking with an exp that outputs a scaled logit.
 
+## exp003: post-processing within each file (2026-12-18)
+
+Change from exp002: `postprocess: {smooth: 0.2, file_max: 0.5}` (src/birdclef/postprocess.py),
+applied the same way in CV and in predict. Both steps are weighted means of logits, so
+float32 probabilities cannot saturate.
+
+| scheme  | pooled | fold mean | trainable (species) | exp002 trainable |
+|---------|--------|-----------|---------------------|------------------|
+| site    | 0.658  | 0.793     | 0.853 (57 / 75)     | 0.839            |
+| species | 0.807  | 0.892     | 0.904 (66 / 75)     | 0.889            |
+
+- The file-max boost gives most of the gain (alone: site 0.852, species 0.903 trainable);
+  smoothing adds about 0.001-0.006. Values were picked from a 4 x 4 grid on exp002's
+  out-of-fold predictions, so the CV is slightly optimistic.
+- All species folds improved. Two site folds dropped a little (fold 2: 0.585 -> 0.575,
+  fold 3: 0.899 -> 0.890); the others rose (fold 0: 0.884 -> 0.900, fold 4: 0.687 -> 0.710).
+- In CV, 7 of 66 labeled files have fewer than 12 labeled windows, so the file max sees fewer
+  windows than at test time (always 12).
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests
@@ -230,6 +249,8 @@ Change from exp001: for the 204 target species Perch knows, the output logit is
 - [x] exp001 late submission: public 0.841, private 0.836
 - [x] exp002 Perch logit blend (local, CPU): site CV 0.648, species-fold trainable 0.889
 - [x] exp002 late submission: public 0.898, private 0.903
+- [x] exp003 post-processing (local, CPU): site CV 0.658, species-fold trainable 0.904
+- [ ] exp003 late submission
 
 ## Ideas backlog
 

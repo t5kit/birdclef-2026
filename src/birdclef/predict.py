@@ -18,6 +18,7 @@ from birdclef.config import Config
 from birdclef.dataio.audio import read_audio, split_segments
 from birdclef.features import build_extractor, runs_in_main_process
 from birdclef.models.melstats_logreg import PortableLogReg
+from birdclef.postprocess import postprocess_file
 from birdclef.preprocess import _WORKER, extractor_context, map_files
 
 
@@ -67,8 +68,11 @@ def run_predict(
             files, map_files(_featurize, files, init, n_jobs, model), strict=True
         ):
             stem = Path(path).stem
-            rows += [f"{stem}_{(i + 1) * seg}" for i in range(len(feats))]
-            preds.append(bundle["model"].predict_proba(feats))
+            ends = np.arange(1, len(feats) + 1) * seg
+            rows += [f"{stem}_{e}" for e in ends]
+            probs = bundle["model"].predict_proba(feats)
+            pp = bundle.get("postprocess")
+            preds.append(postprocess_file(probs, ends, segment_sec=seg, **pp) if pp else probs)
     probs = np.concatenate(preds) if preds else np.zeros((0, len(species)), dtype=np.float32)
 
     sub = pd.DataFrame(probs, columns=species)
