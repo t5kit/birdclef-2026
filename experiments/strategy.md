@@ -114,11 +114,18 @@ library versions match the scoring notebook.
 | date       | exp    | notebook                 | commit  | public  | private | species trainable |
 |------------|--------|--------------------------|---------|---------|---------|-------------------|
 | 2026-12-16 | exp000 | `submit-exp000` v1       | 97bdedb | 0.71515 | 0.70493 | 0.740             |
+| 2026-12-17 | exp001 | `submit-exp001` v1       | 74f13c9 | 0.84125 | 0.83585 | 0.854             |
 
 - exp000 scores between the site-fold and species-fold pooled CV (0.478 / 0.662), closer to
   the species folds. One point only: correlation is not known yet.
 - Notebook runtime check: 20 files in 8 s, so about 4 min for 600 files; about 3 min of
   start-up goes to searching `/kaggle/input` for the model file (worth narrowing).
+- exp001 (model trained locally, `model.npz` from a private dataset): +0.13 private over
+  exp000. Both points lie between the site-fold and species-fold pooled CV and move in the
+  same direction as `scores.species.trainable`. Smoke run on Kaggle: 20 files in 64 s of
+  prediction (about 3.2 s per file, about 32 min for 600 files).
+- Gap to the top (about 0.96 private): public Perch-embedding notebooks reached about
+  0.93-0.95, so the head, the Perch logits and post-processing still have room.
 
 ## Top solutions (read 2026-12-16)
 
@@ -197,7 +204,7 @@ The 204 Perch logits for the target species are stored in the same cache for exp
 - [x] Read top public solutions and pick a main approach: Perch v2 embeddings first, then a
   Perch-distilled CNN (see "Top solutions")
 - [x] exp001 Perch v2 embeddings (local, CPU): site CV 0.604, species-fold trainable 0.854
-- [ ] exp001 late submission
+- [x] exp001 late submission: public 0.841, private 0.836
 
 ## Ideas backlog
 
