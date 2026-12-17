@@ -116,6 +116,7 @@ library versions match the scoring notebook.
 | 2026-12-16 | exp000 | `submit-exp000` v1       | 97bdedb | 0.71515 | 0.70493 | 0.740             |
 | 2026-12-17 | exp001 | `submit-exp001` v1       | 74f13c9 | 0.84125 | 0.83585 | 0.854             |
 | 2026-12-17 | exp002 | `submit-exp002` v1       | 3a9a258 | 0.89814 | 0.90323 | 0.889             |
+| 2026-12-18 | exp003 | `submit-exp003` v1       | cf7f035 | 0.91216 | 0.92246 | 0.904             |
 
 - exp000 scores between the site-fold and species-fold pooled CV (0.478 / 0.662), closer to
   the species folds. One point only: correlation is not known yet.
@@ -127,6 +128,8 @@ library versions match the scoring notebook.
   prediction (about 3.2 s per file, about 32 min for 600 files).
 - exp002: +0.067 private over exp001, a larger gain than CV suggested (+0.035 species
   trainable). Three points so far, all moving in the same direction as both CV schemes.
+- exp003: +0.019 private over exp002 (CV: +0.015 species trainable). Four points, all in the
+  same direction as both CV schemes; the LB gain has been at least the CV gain each time.
 - Gap to the top (about 0.96 private): public Perch-embedding notebooks reached about
   0.93-0.95, so the head, the Perch logits and post-processing still have room.
 
@@ -250,7 +253,7 @@ float32 probabilities cannot saturate.
 - [x] exp002 Perch logit blend (local, CPU): site CV 0.648, species-fold trainable 0.889
 - [x] exp002 late submission: public 0.898, private 0.903
 - [x] exp003 post-processing (local, CPU): site CV 0.658, species-fold trainable 0.904
-- [ ] exp003 late submission
+- [x] exp003 late submission: public 0.912, private 0.922
 
 ## Ideas backlog
 
