@@ -1,9 +1,16 @@
-"""Segment features. numpy-only so they run anywhere, including the offline Kaggle notebook."""
+"""Segment features.
+
+melstats is numpy-only, so it runs anywhere. perch runs Google's Perch v2 model and needs
+ONNX Runtime (`uv sync --extra perch`) and the ONNX export of the model.
+Extractors map (n, samples) -> (n, dim). Those with `in_main_process = True` hold a large
+model: the caller reads audio in worker processes and runs the model once, in batches.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -69,19 +76,135 @@ class MelStats:
         return np.concatenate([mel.mean(axis=1), mel.std(axis=1), mel.max(axis=1)], axis=1)
 
 
-FEATURES = {"melstats": MelStats}
+# Scientific names that differ between the competition taxonomy and Perch's labels.
+PERCH_SYNONYMS = {"lysapsus limellum": "pseudis limellum"}
 
 
-def build_extractor(features_cfg: dict[str, Any], sample_rate: int):
-    params = {
-        k: v
-        for k, v in features_cfg.items()
-        if k in {"n_fft", "hop_length", "n_mels", "fmin", "fmax"}
-    }
+def perch_target_index(perch_names: list[str], target_names: list[str]) -> np.ndarray:
+    """Column of each target species in Perch's label list, or -1 if Perch lacks it."""
+    lookup = {str(n).strip().lower(): i for i, n in enumerate(perch_names)}
+    out = []
+    for name in target_names:
+        key = str(name).strip().lower()
+        out.append(lookup.get(PERCH_SYNONYMS.get(key, key), -1))
+    return np.array(out, dtype=int)
+
+
+class PerchV2:
+    """Perch v2 (Google, Apache 2.0): 1536-d embedding, then logits of the target species.
+
+    Output columns: [0, 1536) the embedding; [1536, 1536 + n_targets) Perch's logit for each
+    target species in submission order, 0 where Perch does not know the species
+    (`self.known` marks the ones it does). Input: 5 s at 32 kHz, as is (no normalization).
+
+    Runs the ONNX export (justinchuby/Perch-onnx, Apache 2.0) with ONNX Runtime: it matches
+    the TensorFlow SavedModel to ~1e-5 and is 2-3x faster on CPU. `model_dir` holds
+    perch_v2.onnx and labels.csv (from the Kaggle model's assets).
+    """
+
+    in_main_process = True
+    embedding_dim = 1536
+
+    def __init__(
+        self,
+        sample_rate: int,
+        *,
+        model_dir: str | Path,
+        target_names: list[str],
+        batch_size: int = 32,
+        threads: int = 0,
+    ) -> None:
+        if sample_rate != 32000:
+            raise ValueError("Perch v2 expects 32 kHz audio")
+        import onnxruntime as ort  # optional dependency
+
+        model_dir = Path(model_dir)
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = threads  # 0 = all cores
+        self._session = ort.InferenceSession(
+            str(model_dir / "perch_v2.onnx"), opts, providers=["CPUExecutionProvider"]
+        )
+        perch_names = (model_dir / "labels.csv").read_text().splitlines()[1:]
+        self.target_col = perch_target_index(perch_names, target_names)
+        self.known = self.target_col >= 0
+        self.batch_size = batch_size
+
+    @property
+    def dim(self) -> int:
+        return self.embedding_dim + len(self.target_col)
+
+    def __call__(self, segments: np.ndarray) -> np.ndarray:
+        segments = np.asarray(segments, dtype=np.float32)
+        out = np.zeros((len(segments), self.dim), dtype=np.float32)
+        cols = np.where(self.known)[0]
+        for i in range(0, len(segments), self.batch_size):
+            emb, logits = self._session.run(
+                ["embedding", "label"], {"inputs": segments[i : i + self.batch_size]}
+            )
+            out[i : i + self.batch_size, : self.embedding_dim] = emb
+            out[i : i + self.batch_size, self.embedding_dim + cols] = logits[
+                :, self.target_col[cols]
+            ]
+        return out
+
+
+FEATURES = {"melstats": MelStats, "perch": PerchV2}
+
+# Settings passed from the features config to each extractor (the rest are for the caller).
+_PARAMS = {
+    "melstats": {"n_fft", "hop_length", "n_mels", "fmin", "fmax"},
+    "perch": {"batch_size", "threads"},
+}
+
+
+def build_extractor(features_cfg: dict[str, Any], sample_rate: int, **context: Any):
+    """`context` carries what depends on where it runs, e.g. model_dir and target_names."""
     name = features_cfg["name"]
     if name not in FEATURES:
         raise ValueError(f"unknown features {name!r} (known: {sorted(FEATURES)})")
-    return FEATURES[name](sample_rate, **params)
+    params = {k: v for k, v in features_cfg.items() if k in _PARAMS[name]}
+    return FEATURES[name](sample_rate, **params, **context)
+
+
+def extractor_dim(features_cfg: dict[str, Any], n_species: int) -> int:
+    """Output width without loading a model."""
+    if features_cfg["name"] == "perch":
+        return PerchV2.embedding_dim + n_species
+    return 3 * int(features_cfg.get("n_mels", 64))
+
+
+def runs_in_main_process(features_cfg: dict[str, Any]) -> bool:
+    return bool(getattr(FEATURES[features_cfg["name"]], "in_main_process", False))
+
+
+def batched(extract, items, min_rows: int = 64):
+    """Run `extract` over (key, segments) pairs in batches that span items.
+
+    Yields (key, features) in input order; a key's features are None if its segments are.
+    """
+    buf: list = []
+
+    def flush():
+        ready = [(k, s) for k, s in buf if s is not None]
+        feats = extract(np.concatenate([s for _, s in ready])) if ready else None
+        pos = 0
+        for k, s in buf:
+            if s is None:
+                yield k, None
+            else:
+                yield k, feats[pos : pos + len(s)]
+                pos += len(s)
+        buf.clear()
+
+    rows = 0
+    for key, segs in items:
+        buf.append((key, segs))
+        rows += 0 if segs is None else len(segs)
+        if rows >= min_rows:
+            yield from flush()
+            rows = 0
+    if buf:
+        yield from flush()
 
 
 def cache_name(features_cfg: dict[str, Any], audio_cfg: dict[str, Any]) -> str:

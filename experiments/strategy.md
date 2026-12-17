@@ -164,6 +164,29 @@ What almost every top solution shares:
 3. exp003: post-processing: site/hour priors, temporal smoothing, file-max boost.
 4. Later, with GPU (ask first): a Perch-distilled CNN SED model, then pseudo-labels.
 
+## exp001: Perch v2 embeddings + logistic regression (2026-12-17)
+
+Change from exp000: features are the Perch v2 1536-d embedding of each 5 s window (ONNX
+export, run with ONNX Runtime on CPU) instead of log-mel statistics. Same model and params.
+The 204 Perch logits for the target species are stored in the same cache for exp002.
+
+| scheme  | pooled | fold mean | trainable (species) | exp000 trainable |
+|---------|--------|-----------|---------------------|------------------|
+| site    | 0.604  | 0.748     | 0.782 (57 / 75)     | 0.615            |
+| species | 0.763  | 0.862     | 0.854 (66 / 75)     | 0.740            |
+
+- Every fold of both schemes improved (site folds 0.58-0.84, species folds 0.84-0.89), so the
+  gain is not one lucky fold. The size of the jump matches what the top write-ups report for
+  Perch embeddings. Not marked suspicious. One caveat: Perch was pretrained on public
+  recordings (Xeno-Canto and others), which may overlap `train_audio`; that cannot leak the
+  validation soundscapes, which are only labeled in this competition.
+- Compute: feature cache for all 35,549 train files + 739 labeled soundscape windows took
+  77 min locally (M2 Max, 4 workers reading audio, ONNX in the main process). TensorFlow on a
+  Kaggle CPU was about 0.7-1.1 s per window (about 19 h for train audio, too slow); ONNX
+  Runtime on Kaggle is about 0.23 s per window, about 27 min for 600 test files.
+- Kaggle runs only inference: the model is trained locally and shipped as `model.npz` (plain
+  numpy arrays + JSON meta, no sklearn pickle), so library versions cannot drift.
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests
@@ -173,6 +196,8 @@ What almost every top solution shares:
 - [x] exp000 first late submission to confirm the notebook works: public 0.715, private 0.705
 - [x] Read top public solutions and pick a main approach: Perch v2 embeddings first, then a
   Perch-distilled CNN (see "Top solutions")
+- [x] exp001 Perch v2 embeddings (local, CPU): site CV 0.604, species-fold trainable 0.854
+- [ ] exp001 late submission
 
 ## Ideas backlog
 

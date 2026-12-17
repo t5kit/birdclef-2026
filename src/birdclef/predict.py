@@ -6,8 +6,8 @@ row_id is "<soundscape stem>_<segment end in seconds>", e.g. BC2026_Test_0001_S0
 
 from __future__ import annotations
 
+import json
 import time
-from multiprocessing import Pool
 from pathlib import Path
 
 import joblib
@@ -16,22 +16,26 @@ import pandas as pd
 
 from birdclef.config import Config
 from birdclef.dataio.audio import read_audio, split_segments
-from birdclef.features import build_extractor
-
-_WORKER: dict = {}
-
-
-def _init_worker(features_cfg: dict, sample_rate: int, segment_sec: int) -> None:
-    _WORKER["extract"] = build_extractor(features_cfg, sample_rate)
-    _WORKER["sr"], _WORKER["seg"] = sample_rate, segment_sec
+from birdclef.features import build_extractor, runs_in_main_process
+from birdclef.models.melstats_logreg import PortableLogReg
+from birdclef.preprocess import _WORKER, extractor_context, map_files
 
 
-def _featurize(path: str) -> tuple[list[str], np.ndarray]:
+def _featurize(path: str) -> np.ndarray:
+    """All 5-second segments of a soundscape (features, or raw audio for a big model)."""
     wave = read_audio(path, _WORKER["sr"])
     segs = split_segments(wave, _WORKER["sr"], _WORKER["seg"])
-    stem = Path(path).stem
-    row_ids = [f"{stem}_{(i + 1) * _WORKER['seg']}" for i in range(len(segs))]
-    return row_ids, _WORKER["extract"](segs)
+    return segs if _WORKER["extract"] is None else _WORKER["extract"](segs)
+
+
+def load_model(path: Path) -> dict:
+    """model.joblib (pickled bundle) or model.npz (portable: arrays + JSON metadata)."""
+    if path.suffix != ".npz":
+        return joblib.load(path)
+    with np.load(path, allow_pickle=False) as data:
+        meta = json.loads(str(data["meta"]))
+        arrays = {k: data[k] for k in data.files if k != "meta"}
+    return {**meta, "model": PortableLogReg(arrays)}
 
 
 def run_predict(
@@ -44,7 +48,7 @@ def run_predict(
 ) -> Path:
     t0 = time.time()
     model_path = model_path or cfg.experiment_dir / "model.joblib"
-    bundle = joblib.load(model_path)
+    bundle = load_model(Path(model_path))
     species: list[str] = bundle["species"]
     input_dir = input_dir or cfg.data_path("test_soundscapes_dir")
     output = output or cfg.experiment_dir / "submission.csv"
@@ -53,15 +57,17 @@ def run_predict(
     rows, preds = [], []
     if files:
         sr, seg = int(bundle["audio"]["sample_rate"]), int(bundle["audio"]["segment_sec"])
-        init = (bundle["features"], sr, seg)
-        if n_jobs > 1:
-            with Pool(n_jobs, initializer=_init_worker, initargs=init) as pool:
-                results = list(pool.imap(_featurize, files, chunksize=4))
-        else:
-            _init_worker(*init)
-            results = [_featurize(f) for f in files]
-        for row_ids, feats in results:
-            rows += row_ids
+        features_cfg = bundle["features"]
+        read_only = runs_in_main_process(features_cfg)
+        init = (features_cfg, sr, seg, read_only)
+        model = None
+        if read_only:
+            model = build_extractor(features_cfg, sr, **extractor_context(cfg))
+        for path, feats in zip(
+            files, map_files(_featurize, files, init, n_jobs, model), strict=True
+        ):
+            stem = Path(path).stem
+            rows += [f"{stem}_{(i + 1) * seg}" for i in range(len(feats))]
             preds.append(bundle["model"].predict_proba(feats))
     probs = np.concatenate(preds) if preds else np.zeros((0, len(species)), dtype=np.float32)
 

@@ -9,7 +9,8 @@ from __future__ import annotations
 from birdclef.config import Config
 from birdclef.models.melstats_logreg import MelStatsLogReg
 
-MODELS = {"melstats_logreg": MelStatsLogReg}
+# "logreg" is the same model under a name that does not tie it to one feature set.
+MODELS = {"melstats_logreg": MelStatsLogReg, "logreg": MelStatsLogReg}
 
 
 def build_model(cfg: Config):

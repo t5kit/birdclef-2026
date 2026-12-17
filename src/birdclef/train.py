@@ -8,6 +8,7 @@ the site folds (folds.csv, whose pooled score is `cv_score`) and the species-cov
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -106,7 +107,17 @@ def fit_final(cfg: Config, d: dict[str, np.ndarray] | None = None) -> Path:
     }
     joblib.dump(bundle, out)
     print(f"[train] model -> {out}")
+    if hasattr(final, "to_arrays"):
+        portable = save_portable(out.with_suffix(".npz"), final.to_arrays(), bundle)
+        print(f"[train] portable model (numpy only) -> {portable}")
     return out
+
+
+def save_portable(path: Path, arrays: dict[str, np.ndarray], bundle: dict) -> Path:
+    """Model as plain arrays + JSON metadata: loads with any numpy, no pickle."""
+    meta = {k: bundle[k] for k in ("species", "features", "audio")}
+    np.savez(path, meta=np.array(json.dumps(meta)), **arrays)
+    return path
 
 
 def run_cv(cfg: Config, *, log: bool = True) -> float | None:

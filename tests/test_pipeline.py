@@ -54,3 +54,94 @@ def test_train_no_cv_needs_no_folds(fake_env):
     assert (fake_env / "outputs" / "exp000_melstats_logreg" / "model.joblib").exists()
     assert not (fake_env / "processed" / "folds.csv").exists()
     assert not (fake_env / "experiments" / "results.jsonl").exists()
+
+
+class FakeBigModel:
+    """Stands in for Perch: runs in the main process and needs context from the config."""
+
+    in_main_process = True
+
+    def __init__(self, sample_rate, *, model_dir, target_names, batch_size=8):
+        assert len(target_names) > 0
+        self.inner = MelStats(sample_rate, n_mels=16)
+        self.calls = []
+
+    @property
+    def dim(self):
+        return self.inner.dim
+
+    def __call__(self, segments):
+        self.calls.append(len(segments))
+        return self.inner(segments)
+
+
+def test_in_main_process_extractor(fake_env, monkeypatch):
+    """A big-model extractor gets raw audio from the workers and sees batches across files."""
+    from birdclef import features, preprocess
+
+    made = []
+
+    def build(features_cfg, sample_rate, **context):
+        made.append(FakeBigModel(sample_rate, **context))
+        return made[-1]
+
+    monkeypatch.setitem(features.FEATURES, "fake", FakeBigModel)
+    monkeypatch.setattr(preprocess, "build_extractor", build)
+    monkeypatch.setattr(features, "extractor_dim", lambda cfg, n: 48)
+    monkeypatch.setattr(preprocess, "extractor_dim", lambda cfg, n: 48)
+    exp = fake_env / "exp_fake.yaml"
+    exp.write_text(
+        "experiment: {name: fake}\n"
+        "features: {name: fake, max_crops_per_file: 2}\n"
+        "model: {type: logreg, params: {C: 0.5, max_iter: 200}}\n"
+    )
+    monkeypatch.setattr(
+        preprocess, "extractor_context", lambda cfg: {"model_dir": fake_env, "target_names": ["a"]}
+    )
+    assert main(["split"]) == 0
+    assert main(["preprocess", "--exp", str(exp), "--n-jobs", "2"]) == 0
+    assert len(made) == 1 and max(made[0].calls) > 2  # batched across files
+    assert main(["train", "--exp", str(exp)]) == 0
+    record = json.loads((fake_env / "experiments" / "results.jsonl").read_text().splitlines()[-1])
+    assert record["scores"]["species"]["trainable"] > 0.8
+
+
+def test_perch_target_index():
+    from birdclef.features import perch_target_index
+
+    perch = ["Abavorana luctuosa", "Pseudis limellum", "Turdus merula"]
+    idx = perch_target_index(perch, ["turdus merula", "Lysapsus limellum", "Nobody here"])
+    assert idx.tolist() == [2, 1, -1]
+
+
+def test_batched_keeps_order_and_failures():
+    from birdclef.features import batched
+
+    calls = []
+
+    def extract(x):
+        calls.append(len(x))
+        return x * 10
+
+    items = [(0, np.ones((2, 1))), (1, None), (2, np.full((3, 1), 2.0)), (3, np.zeros((1, 1)))]
+    out = list(batched(extract, items, min_rows=4))
+    assert [k for k, _ in out] == [0, 1, 2, 3]
+    assert out[1][1] is None
+    assert out[2][1].ravel().tolist() == [20, 20, 20]
+    assert calls == [5, 1]
+
+
+def test_portable_model_matches(fake_env):
+    """model.npz (numpy only) predicts the same as model.joblib."""
+    assert main(["preprocess", "--exp", "exp000"]) == 0
+    assert main(["train", "--exp", "exp000", "--no-cv"]) == 0
+    out = fake_env / "outputs" / "exp000_melstats_logreg"
+    assert (out / "model.npz").exists()
+    assert main(["predict", "--exp", "exp000", "--output", str(out / "a.csv")]) == 0
+    model = str(out / "model.npz")
+    assert (
+        main(["predict", "--exp", "exp000", "--model", model, "--output", str(out / "b.csv")]) == 0
+    )
+    a, b = pd.read_csv(out / "a.csv"), pd.read_csv(out / "b.csv")
+    assert (a["row_id"] == b["row_id"]).all()
+    np.testing.assert_allclose(a.iloc[:, 1:].to_numpy(), b.iloc[:, 1:].to_numpy(), atol=1e-5)

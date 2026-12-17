@@ -8,6 +8,7 @@ goes there instead of the data coming here.
   uv run python scripts/kaggle_job.py status train-exp000
   uv run python scripts/kaggle_job.py output train-exp000   # download the small files only
   uv run python scripts/kaggle_job.py submit submit-exp000 --yes   # submit the last pushed version
+  uv run python scripts/kaggle_job.py upload-model exp001   # outputs/<exp>/model.npz -> private dataset
 
 How it works:
 - src/, configs/ and pyproject.toml are packed into a tar.gz that is embedded in run.py.
@@ -25,6 +26,7 @@ import base64
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -46,6 +48,9 @@ class Job:
     input_jobs: list[str] = field(default_factory=list)  # other jobs whose output is mounted
     submission: bool = False  # writes /kaggle/working/submission.csv
     timeout_sec: int = 3600
+    model_sources: list[str] = field(default_factory=list)  # Kaggle Models mounted as input
+    datasets: list[str] = field(default_factory=list)  # your private datasets (slugs) as input
+    wheels: list[str] = field(default_factory=list)  # pip packages installed from WHEELS_DATASET
 
 
 def _exp_jobs(exp: str, name: str) -> dict[str, Job]:
@@ -70,7 +75,95 @@ def _exp_jobs(exp: str, name: str) -> dict[str, Job]:
     }
 
 
-JOBS: dict[str, Job] = {**_exp_jobs("exp000", "exp000_melstats_logreg")}
+PERCH_V2_CPU = "google/bird-vocalization-classifier/tensorFlow2/perch_v2_cpu/1"
+PERCH_ONNX_DATASET = "birdclef-perch-v2-onnx"  # perch_v2.onnx + labels.csv, see README
+# Wheels for packages missing from Kaggle's image (no internet when submitting):
+# onnxruntime 1.32.0 and its dependencies for python 3.13, linux x86_64, from PyPI.
+WHEELS_DATASET = "birdclef-wheels"
+
+# Perch features via ONNX Runtime on Kaggle's CPUs: real soundscapes, through the package.
+PROBE_ONNX = r"""
+import time
+from pathlib import Path
+import onnxruntime
+from birdclef.config import load_config
+from birdclef.features import build_extractor
+from birdclef.predict import _featurize
+from birdclef.preprocess import extractor_context, map_files
+
+print("onnxruntime", onnxruntime.__version__)
+cfg = load_config("exp001", paths="kaggle")
+t = time.time()
+print("model dir", cfg.perch_model_dir, f"found in {time.time() - t:.1f}s")
+model = build_extractor(cfg["features"], cfg.sample_rate, **extractor_context(cfg))
+files = sorted(str(p) for p in cfg.data_path("train_soundscapes_dir").glob("*.ogg"))[:40]
+init = (cfg["features"], cfg.sample_rate, cfg.segment_sec, True)
+t = time.time()
+feats = map_files(_featurize, files, init, 3, model)
+sec, n = time.time() - t, sum(len(f) for f in feats)
+print(f"{len(files)} files, {n} windows in {sec:.0f}s: {sec / n * 1000:.0f} ms per window, "
+      f"~{sec / len(files) * 600 / 60:.0f} min for 600 files")
+"""
+
+# Checks that Perch v2 loads in Kaggle's image and times it on the 4 CPUs (random input).
+PROBE_PERCH = r"""
+import os, sys, time
+from pathlib import Path
+import numpy as np
+try:
+    import tensorflow as tf
+except ImportError as e:
+    sys.exit(f"tensorflow not importable: {e}")
+print("tensorflow", tf.__version__, "| cpus", os.cpu_count())
+model_dir = next(Path("/kaggle/input").rglob("saved_model.pb")).parent
+print("model", model_dir)
+t = time.time()
+f = tf.saved_model.load(str(model_dir)).signatures["serving_default"]
+print(f"loaded in {time.time() - t:.1f}s")
+for bs in (1, 12, 32, 64):
+    x = np.random.uniform(-0.3, 0.3, (bs, 160000)).astype(np.float32)
+    out = f(inputs=x)
+    t, n = time.time(), 0
+    while time.time() - t < 30:
+        f(inputs=x)
+        n += bs
+    print(f"batch {bs}: {(time.time() - t) / n * 1000:.1f} ms per 5 s window")
+print({k: tuple(v.shape) for k, v in out.items()})
+"""
+
+
+def model_dataset(exp: str) -> str:
+    return f"birdclef-{exp}-model"
+
+
+def _local_model_job(exp: str, name: str) -> dict[str, Job]:
+    """Submission for a model trained locally and uploaded with `upload-model` (model.npz)."""
+    return {
+        f"submit-{exp}": Job(
+            description=f"Submission notebook for {exp} (Perch v2 ONNX + uploaded model.npz)",
+            datasets=[PERCH_ONNX_DATASET, WHEELS_DATASET, model_dataset(exp)],
+            wheels=["onnxruntime"],
+            submission=True,
+            commands=[["SUBMIT", exp, name, "model.npz"]],
+        )
+    }
+
+
+JOBS: dict[str, Job] = {
+    **_exp_jobs("exp000", "exp000_melstats_logreg"),
+    **_local_model_job("exp001", "exp001_perch_logreg"),
+    "probe-onnx": Job(
+        description="Time Perch v2 (ONNX Runtime) on real soundscapes on Kaggle's CPUs",
+        datasets=[PERCH_ONNX_DATASET, WHEELS_DATASET],
+        wheels=["onnxruntime"],
+        commands=[["python", "-c", PROBE_ONNX]],
+    ),
+    "probe-perch": Job(
+        description="Check that Perch v2 (CPU) loads on Kaggle and time it",
+        model_sources=[PERCH_V2_CPU],
+        commands=[["python", "-c", PROBE_PERCH]],
+    ),
+}
 
 
 # --------------------------------------------------------------------------- run.py template
@@ -84,6 +177,7 @@ from pathlib import Path
 
 PAYLOAD = "{payload}"
 COMMANDS = {commands}
+WHEELS = {wheels}
 WORK = Path("/tmp/birdclef")
 LOG = Path("/kaggle/working/job.log")
 SMOKE_FILES = 20
@@ -107,8 +201,17 @@ def run(cmd):
         raise SystemExit(f"command failed ({{proc.returncode}}): {{cmd}}")
 
 
+def find_all(match):
+    # Walk /kaggle/input without the audio folders (walking those takes minutes).
+    hits = []
+    for d, dirs, files in os.walk("/kaggle/input", followlinks=True):
+        dirs[:] = [x for x in dirs if x not in ("train_audio", "train_soundscapes", "test_soundscapes")]
+        hits += [Path(d) / f for f in files if match(f)]
+    return sorted(hits)
+
+
 def find(name):
-    hits = sorted(Path("/kaggle/input").rglob(name))
+    hits = find_all(lambda f: f == name)
     if not hits:
         raise SystemExit(f"{{name}} not found under /kaggle/input")
     return hits[0]
@@ -121,8 +224,8 @@ def data_root():
     raise SystemExit("competition data not mounted")
 
 
-def submit(exp, name):
-    model = find("model.joblib")
+def submit(exp, name, model_file="model.joblib"):
+    model = find(model_file)
     log(f"model: {{model}}")
     test_dir = data_root() / "test_soundscapes"
     n_test = len(list(test_dir.glob("*.ogg")))
@@ -160,6 +263,11 @@ def main():
         "'| sklearn', sklearn.__version__, '| scipy', scipy.__version__, '| soundfile', soundfile.__version__)"],
         capture_output=True, text=True)
     log((v.stdout or v.stderr).strip())
+    if WHEELS:
+        found = [str(p.parent) for p in find_all(lambda f: f.endswith(".whl"))]
+        if not found:
+            raise SystemExit("wheels dataset not mounted")
+        run([sys.executable, "-m", "pip", "install", "--no-index", "--find-links", found[0], *WHEELS])
     for cmd in COMMANDS:
         if cmd[0] == "SUBMIT":
             submit(*cmd[1:])
@@ -215,6 +323,7 @@ def build(job_name: str) -> Path:
         description=job.description,
         payload=build_payload(),
         commands=json.dumps(job.commands),
+        wheels=json.dumps(job.wheels),
         cli=json.dumps(CLI),
     )
     (job_dir / "run.py").write_text(run_py, encoding="utf-8")
@@ -228,10 +337,10 @@ def build(job_name: str) -> Path:
         "enable_gpu": False,
         "enable_tpu": False,
         "enable_internet": False,
-        "dataset_sources": [],
+        "dataset_sources": [f"{user}/{d}" for d in job.datasets],
         "kernel_sources": [f"{user}/{slug(j)}" for j in job.input_jobs],
         "competition_sources": [COMPETITION],
-        "model_sources": [],
+        "model_sources": job.model_sources,
     }
     (job_dir / "kernel-metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     print(f"built {job_dir}")
@@ -309,9 +418,40 @@ def submit(job_name: str, *, yes: bool, message: str) -> None:
     )
 
 
+def upload_model(exp: str, name: str) -> None:
+    """Create or update the private dataset holding outputs/<name>/model.npz.
+
+    model.npz holds only model weights and metadata (numbers, species codes, settings),
+    no competition audio or tables.
+    """
+    model = REPO_ROOT / "outputs" / name / "model.npz"
+    if not model.exists():
+        raise SystemExit(f"{model} not found; run `birdclef train --exp {exp}` first")
+    ds = model_dataset(exp)
+    ds_dir = JOBS_ROOT / "datasets" / ds
+    ds_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(model, ds_dir / "model.npz")
+    meta = {
+        "title": ds,
+        "id": f"{username()}/{ds}",
+        "licenses": [{"name": "other"}],
+        "description": f"{exp} model weights (numpy, portable) for the private submission notebook.",
+    }
+    (ds_dir / "dataset-metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    exists = "ready" in kaggle("datasets", "status", meta["id"], check=False)
+    if exists:
+        out = kaggle("datasets", "version", "-p", str(ds_dir), "-m", git_info()["git_commit"], "-q")
+    else:
+        out = kaggle("datasets", "create", "-p", str(ds_dir), "-q")
+    print(re.sub(r"datasets/[^/\s]+/", "datasets/<user>/", out))
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("action", choices=["build", "push", "status", "output", "submit", "list"])
+    p.add_argument(
+        "action",
+        choices=["build", "push", "status", "output", "submit", "list", "upload-model"],
+    )
     p.add_argument("job", nargs="?")
     p.add_argument("--yes", action="store_true", help="confirm a submission (human decision)")
     p.add_argument("-m", "--message", default="", help="submission message")
@@ -319,6 +459,13 @@ def main(argv: list[str] | None = None) -> int:
     if a.action == "list":
         for name, job in JOBS.items():
             print(f"{name:<20} {job.description}")
+        return 0
+    if a.action == "upload-model":
+        exp = (a.job or "").removeprefix("submit-")
+        cmds = JOBS.get(f"submit-{exp}")
+        if not cmds or cmds.commands[0][-1] != "model.npz":
+            raise SystemExit("usage: upload-model <exp>  (an exp with a local-model submit job)")
+        upload_model(exp, cmds.commands[0][2])
         return 0
     if a.job not in JOBS:
         raise SystemExit(f"unknown job {a.job!r}; see `list`")

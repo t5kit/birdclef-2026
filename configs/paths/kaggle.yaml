@@ -5,3 +5,5 @@ paths:
   data_root: /kaggle/input/birdclef-2026
   processed_root: /kaggle/working/processed
   output_root: /kaggle/working/outputs
+  # Attach a dataset holding perch_v2.onnx and labels.csv; the folder is found under this path.
+  perch_model_dir: /kaggle/input

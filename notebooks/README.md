@@ -24,4 +24,21 @@ uv run python scripts/kaggle_job.py output submit-exp000  # check job.log (versi
 uv run python scripts/kaggle_job.py submit submit-exp000 --yes   # after a human approves
 ```
 
+### Models trained locally (exp001 and later)
+
+Perch features are slow on Kaggle's 4 CPUs (about 0.23 s per 5-second window with ONNX
+Runtime), so training happens locally and Kaggle only predicts (about 27 min for 600 files).
+The model is saved as `model.npz`: plain arrays plus JSON metadata, no pickle, so it loads
+with any numpy / scikit-learn version. Three private datasets are attached to the notebook:
+
+- `birdclef-perch-v2-onnx`: `perch_v2.onnx` and `labels.csv` (see the main README)
+- `birdclef-wheels`: the onnxruntime wheel and its dependencies (Kaggle's image lacks it)
+- `birdclef-<exp>-model`: `model.npz`, created by `upload-model`
+
+```bash
+uv run birdclef train --exp exp001                         # CV + model.npz
+uv run python scripts/kaggle_job.py upload-model exp001    # model.npz -> private dataset
+uv run python scripts/kaggle_job.py push submit-exp001
+```
+
 `kaggle_jobs/` (generated notebooks, with your Kaggle user name) is git-ignored.

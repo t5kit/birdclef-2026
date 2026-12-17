@@ -78,6 +78,28 @@ tests/                 synthetic data + end-to-end tests
 `exp000_melstats_logreg`: per-band mean / std / max of a log-mel spectrogram (192 features)
 and one logistic regression per species. It is a pipeline check, not a competitive model.
 
+## Perch v2 features (exp001 and later)
+
+[Perch 2.0](https://arxiv.org/abs/2508.04665) is Google's bioacoustic model (Apache 2.0).
+We run its ONNX export with ONNX Runtime on CPU; it matches the TensorFlow model to about
+1e-5 and is 2-3x faster. One-time setup:
+
+```bash
+uv sync --extra perch
+mkdir -p data/models/perch_v2_onnx
+# The ONNX export (Apache 2.0), pinned to a revision:
+curl -L -o data/models/perch_v2_onnx/perch_v2.onnx \
+  https://huggingface.co/justinchuby/Perch-onnx/resolve/da88bf8c37c0b3068fc706fe509f633b9fbd28c1/perch_v2.onnx
+# labels.csv from the assets of the official Kaggle model:
+uv run kaggle models instances versions download \
+  google/bird-vocalization-classifier/tensorFlow2/perch_v2_cpu/1 -p /tmp/perch --untar
+cp /tmp/perch/assets/labels.csv data/models/perch_v2_onnx/
+```
+
+The feature cache holds the 1536-d embedding and Perch's logits for the target species it
+knows (204 of 234). Computing it for all training audio takes about 80 minutes on a 12-core
+laptop CPU.
+
 ## License
 
 Code: [Apache-2.0](LICENSE). The competition data is not covered by this license.

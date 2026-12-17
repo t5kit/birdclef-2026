@@ -3,3 +3,7 @@ paths:
   data_root: data/raw            # competition data: train.csv, train_audio/, ...
   processed_root: data/processed # folds.csv and feature caches
   output_root: outputs           # per-experiment artifacts (model, OOF predictions, submission)
+  # Perch v2 as ONNX (Apache 2.0): perch_v2.onnx from huggingface.co/justinchuby/Perch-onnx
+  # (revision da88bf8c) and labels.csv from the assets of the Kaggle model
+  # google/bird-vocalization-classifier (TensorFlow2, perch_v2_cpu). See README.
+  perch_model_dir: data/models/perch_v2_onnx

@@ -9,6 +9,7 @@ Config files are looked up in: the given path -> configs bundled in the wheel ->
   BIRDCLEF_DATA_ROOT       overrides paths.data_root
   BIRDCLEF_PROCESSED_ROOT  overrides paths.processed_root
   BIRDCLEF_OUTPUT_ROOT     overrides paths.output_root
+  BIRDCLEF_PERCH_MODEL_DIR overrides paths.perch_model_dir
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ ENV_OVERRIDES = {
     "BIRDCLEF_DATA_ROOT": "data_root",
     "BIRDCLEF_PROCESSED_ROOT": "processed_root",
     "BIRDCLEF_OUTPUT_ROOT": "output_root",
+    "BIRDCLEF_PERCH_MODEL_DIR": "perch_model_dir",
 }
 
 
@@ -87,6 +89,20 @@ def _find_kaggle_data_root(configured: Path, slug: str) -> Path:
     return configured
 
 
+# Big competition folders: skipped when searching /kaggle/input (walking them takes minutes).
+_SKIP_DIRS = {"train_audio", "train_soundscapes", "test_soundscapes"}
+
+
+def find_files(root: Path, name: str) -> list[Path]:
+    """All files called `name` under `root`, without walking the audio folders."""
+    hits = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
+        if name in filenames:
+            hits.append(Path(dirpath) / name)
+    return hits
+
+
 @dataclass
 class Config:
     raw: dict[str, Any]
@@ -133,6 +149,18 @@ class Config:
     @property
     def species_folds_csv(self) -> Path:
         return self.processed_root / self.raw["cv"]["species_folds_file"]
+
+    @property
+    def perch_model_dir(self) -> Path:
+        """Folder with perch_v2.onnx and labels.csv: the configured one, or one found under it."""
+        root = Path(self.raw["paths"].get("perch_model_dir", "data/models/perch_v2_onnx"))
+        if (root / "perch_v2.onnx").exists():
+            return root
+        hits = sorted(p.parent for p in find_files(root, "perch_v2.onnx"))
+        hits = [h for h in hits if (h / "labels.csv").exists()]
+        if not hits:
+            raise FileNotFoundError(f"no perch_v2.onnx under {root}; see configs/paths/local.yaml")
+        return hits[0]
 
     def data_path(self, key: str) -> Path:
         """Path under data_root for a file/folder name from the `competition` section."""

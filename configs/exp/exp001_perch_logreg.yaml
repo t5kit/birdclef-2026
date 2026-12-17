@@ -1,0 +1,21 @@
+# exp000 with one change: Perch v2 embeddings (1536 dims) instead of log-mel statistics.
+# The feature cache also holds Perch's own logits for the target species (columns 1536+),
+# which this experiment does not use (see exp002).
+# Perch runs on CPU with ONNX Runtime (~0.05 s per 5-second window on 12 cores).
+experiment:
+  name: exp001_perch_logreg
+  description: Perch v2 embeddings (1536 dims) + per-species logistic regression
+
+features:
+  name: perch
+  batch_size: 32
+  max_crops_per_file: 3  # same crops as exp000
+  use_secondary_labels: true
+
+model:
+  type: logreg
+  params:
+    C: 0.5
+    max_iter: 500
+    n_jobs: -1
+    columns: [0, 1536]   # the embedding only

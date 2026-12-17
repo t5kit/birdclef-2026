@@ -16,6 +16,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Perch v2 features (ONNX export). Install with `uv sync --extra perch`.
+perch = [
+    "onnxruntime>=1.18",
+]
 # For CNN training. Install with `uv sync --extra train` when needed.
 train = [
     "torch>=2.3",
