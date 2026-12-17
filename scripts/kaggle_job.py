@@ -291,6 +291,11 @@ def kaggle(*args: str, check: bool = True) -> str:
     return out
 
 
+def mask(text: str) -> str:
+    """Hide the account name in Kaggle URLs before printing them."""
+    return re.sub(r"kaggle\.com/(code|datasets)/[^/\s]+/", r"kaggle.com/\1/<user>/", text)
+
+
 def username() -> str:
     m = re.search(r"username:\s*(\S+)", kaggle("config", "view"))
     if not m or m.group(1) == "None":
@@ -360,7 +365,7 @@ def git_info() -> dict:
 def push(job_name: str) -> None:
     job_dir = build(job_name)
     out = kaggle("kernels", "push", "-p", str(job_dir), "-t", str(JOBS[job_name].timeout_sec))
-    print(out)
+    print(mask(out))
     m = re.search(r"version\s+(\d+)", out, re.IGNORECASE)
     info = {**git_info(), "version": int(m.group(1)) if m else None}
     (job_dir / "push_info.json").write_text(json.dumps(info), encoding="utf-8")
@@ -443,7 +448,7 @@ def upload_model(exp: str, name: str) -> None:
         out = kaggle("datasets", "version", "-p", str(ds_dir), "-m", git_info()["git_commit"], "-q")
     else:
         out = kaggle("datasets", "create", "-p", str(ds_dir), "-q")
-    print(re.sub(r"datasets/[^/\s]+/", "datasets/<user>/", out))
+    print(mask(out))
 
 
 def main(argv: list[str] | None = None) -> int:
