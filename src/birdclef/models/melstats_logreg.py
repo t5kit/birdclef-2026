@@ -8,8 +8,9 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
 
-def _fit_one(X: np.ndarray, y: np.ndarray, C: float, max_iter: int):
-    return LogisticRegression(C=C, max_iter=max_iter, class_weight="balanced").fit(X, y)
+def _fit_one(X: np.ndarray, y: np.ndarray, C: float, max_iter: int, w: np.ndarray | None):
+    model = LogisticRegression(C=C, max_iter=max_iter, class_weight="balanced")
+    return model.fit(X, y, sample_weight=w)
 
 
 def _logit(p: np.ndarray) -> np.ndarray:
@@ -60,7 +61,9 @@ class MelStatsLogReg:
     def _select(self, X: np.ndarray) -> np.ndarray:
         return X if self.columns is None else X[:, self.columns[0] : self.columns[1]]
 
-    def fit(self, X: np.ndarray, Y: np.ndarray) -> MelStatsLogReg:
+    def fit(
+        self, X: np.ndarray, Y: np.ndarray, sample_weight: np.ndarray | None = None
+    ) -> MelStatsLogReg:
         X_full, X = X, self._select(X)
         self.scaler_ = StandardScaler().fit(X)
         Xs = self.scaler_.transform(X)
@@ -68,7 +71,7 @@ class MelStatsLogReg:
         pos = Yb.sum(axis=0)
         fittable = [j for j in range(Yb.shape[1]) if 0 < pos[j] < len(Yb)]
         fitted = Parallel(n_jobs=self.n_jobs)(
-            delayed(_fit_one)(Xs, Yb[:, j], self.C, self.max_iter) for j in fittable
+            delayed(_fit_one)(Xs, Yb[:, j], self.C, self.max_iter, sample_weight) for j in fittable
         )
         self.models_ = dict(zip(fittable, fitted, strict=True))
         # Species never (or always) seen in training get a constant prior.

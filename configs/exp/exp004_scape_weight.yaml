@@ -1,0 +1,32 @@
+# exp003 with one change: each labeled soundscape row counts 10x in training
+# (sample_weight; train_audio crops stay at 1x). Soundscapes look like the test set, but they
+# are only ~600 rows next to ~96k train_audio crops.
+# Screened {1, 3, 10, 30} with a fast CV that fits only the 75 scored species (w=1 reproduced
+# exp003 exactly): 10 was best on the species folds and second on the site folds (30 helps
+# site folds but hurts species folds), so the CV is slightly optimistic.
+experiment:
+  name: exp004_scape_weight
+  description: exp003 + labeled soundscape rows weighted 10x in training
+
+features:
+  name: perch
+  batch_size: 32
+  max_crops_per_file: 3
+  use_secondary_labels: true
+
+model:
+  type: logreg
+  params:
+    C: 0.5
+    max_iter: 500
+    n_jobs: -1
+    columns: [0, 1536]
+    logit_columns: [1536, 1770]
+    logit_weight: 8.0
+
+train:
+  scape_weight: 10.0
+
+postprocess:
+  smooth: 0.2
+  file_max: 0.5

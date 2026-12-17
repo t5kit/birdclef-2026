@@ -185,3 +185,14 @@ def test_postprocess_file():
     assert out[2, 0] > p[2, 0] and out[2, 0] - p[2, 0] > out[1, 0] - p[1, 0]
     np.testing.assert_allclose(out[:, 1], 0.1, atol=1e-6)  # a constant species stays put
     assert out.max() <= p.max() + 1e-6  # weighted means only: no saturation
+
+
+def test_row_weights():
+    from birdclef.train import row_weights
+
+    class Cfg(dict):
+        pass
+
+    assert row_weights(Cfg(), 3, 2) is None
+    w = row_weights(Cfg(train={"scape_weight": 10}), 3, 2)
+    assert w.tolist() == [1, 1, 1, 10, 10]

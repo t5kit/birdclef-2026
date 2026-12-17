@@ -58,6 +58,14 @@ def trainable_species(d: dict[str, np.ndarray], fold_of: np.ndarray) -> np.ndarr
     return ok
 
 
+def row_weights(cfg: Config, n_audio: int, n_scape: int) -> np.ndarray | None:
+    """Training row weights: 1 for train_audio crops, `train.scape_weight` for soundscape rows."""
+    w = (cfg.get("train") or {}).get("scape_weight", 1.0)
+    if w == 1.0:
+        return None
+    return np.concatenate([np.ones(n_audio), np.full(n_scape, float(w))])
+
+
 def cross_validate(cfg: Config, d: dict[str, np.ndarray], fold_of: np.ndarray, tag: str) -> dict:
     """Out-of-fold predictions and scores for one fold assignment."""
     fold_ids = sorted(f for f in set(fold_of.tolist()) if f >= 0)
@@ -67,7 +75,8 @@ def cross_validate(cfg: Config, d: dict[str, np.ndarray], fold_of: np.ndarray, t
         tr, va = (fold_of != k) & (fold_of >= 0), fold_of == k
         X = np.concatenate([d["X_audio"], d["X_scape"][tr]])
         Y = np.concatenate([d["Y_audio"], d["Y_scape"][tr]])
-        model = build_model(cfg).fit(X, Y)
+        w = row_weights(cfg, len(d["X_audio"]), int(tr.sum()))
+        model = build_model(cfg).fit(X, Y, sample_weight=w)
         oof[va] = postprocess(
             model.predict_proba(d["X_scape"][va]),
             d["scape_file"][va],
@@ -103,7 +112,9 @@ def fit_final(cfg: Config, d: dict[str, np.ndarray] | None = None) -> Path:
     """Fit on all train_audio crops and all labeled soundscape segments; save model.joblib."""
     d = load_features(cfg) if d is None else d
     final = build_model(cfg).fit(
-        np.concatenate([d["X_audio"], d["X_scape"]]), np.concatenate([d["Y_audio"], d["Y_scape"]])
+        np.concatenate([d["X_audio"], d["X_scape"]]),
+        np.concatenate([d["Y_audio"], d["Y_scape"]]),
+        sample_weight=row_weights(cfg, len(d["X_audio"]), len(d["X_scape"])),
     )
     out = cfg.experiment_dir / "model.joblib"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -157,7 +168,9 @@ def run_cv(cfg: Config, *, log: bool = True) -> float | None:
             cv_score=cv,
             fold_scores=scores["site"]["fold_scores"],
             scores=scores,
-            config={k: cfg.get(k) for k in ("features", "model", "postprocess") if cfg.get(k)},
+            config={
+                k: cfg.get(k) for k in ("features", "model", "train", "postprocess") if cfg.get(k)
+            },
             runtime_sec=round(time.time() - t0, 1),
         )
     return cv

@@ -239,6 +239,23 @@ float32 probabilities cannot saturate.
 - In CV, 7 of 66 labeled files have fewer than 12 labeled windows, so the file max sees fewer
   windows than at test time (always 12).
 
+## exp004: labeled soundscape rows weighted 10x (2026-12-18)
+
+Change from exp003: `train: {scape_weight: 10}` (sample_weight in each logistic regression;
+train_audio crops stay at 1x).
+
+| scheme  | pooled | fold mean | trainable (species) | exp003 trainable |
+|---------|--------|-----------|---------------------|------------------|
+| site    | 0.675  | 0.799     | 0.875 (57 / 75)     | 0.853            |
+| species | 0.819  | 0.896     | 0.918 (66 / 75)     | 0.904            |
+
+- Screened {1, 3, 10, 30} with a fast CV fitting only the 75 scored species (w=1 reproduced
+  exp003 exactly). 30 was better on site folds (0.882 trainable) but worse on species folds
+  (0.903), so 10. The CV is slightly optimistic.
+- Pooled and trainable scores rose, but per fold it is mixed: 5 of 10 folds dropped
+  (site folds 0, 3, 4 by 0.007-0.027; species folds 2, 3 by 0.003-0.029). The gain comes
+  from better calibration across files more than from every file getting better.
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests
@@ -254,6 +271,8 @@ float32 probabilities cannot saturate.
 - [x] exp002 late submission: public 0.898, private 0.903
 - [x] exp003 post-processing (local, CPU): site CV 0.658, species-fold trainable 0.904
 - [x] exp003 late submission: public 0.912, private 0.922
+- [x] exp004 soundscape weight 10x (local, CPU): site CV 0.675, species-fold trainable 0.918
+- [ ] exp004 late submission
 
 ## Ideas backlog
 
