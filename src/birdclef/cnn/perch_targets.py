@@ -163,8 +163,11 @@ def main() -> None:
     if args.limit:
         scapes, audio = scapes[: args.limit], audio[: args.limit]
     deadline = time.time() + args.hours * 3600
-    run(scapes, 12, f, target_col, out / "soundscapes.npz", args.batch, deadline)
-    run(audio, args.max_windows, f, target_col, out / "train_audio.npz", args.batch, deadline)
+    sources = args.sources.split(",")
+    if "soundscapes" in sources:
+        run(scapes, 12, f, target_col, out / "soundscapes.npz", args.batch, deadline)
+    if "train_audio" in sources:
+        run(audio, args.max_windows, f, target_col, out / "train_audio.npz", args.batch, deadline)
 
 
 if __name__ == "__main__":

@@ -2,12 +2,16 @@
 
   python -m birdclef.cnn.train_cnn --targets <dir with perch_targets output> --out /kaggle/working/cnn
 
-Training windows: every window of perch_targets (train_audio and all train_soundscapes).
+Training windows: every window of perch_targets (all train_soundscapes, and train_audio if
+targets were made for it); without train_audio targets, `--audio-crops` random 5 s crops per
+train_audio file (a new random position each time a crop is drawn).
 Losses per window:
-  - 1 - cosine(embed head, Perch embedding)
-  - BCE(perch head, sigmoid(Perch logits)) on the species Perch knows
+  - 1 - cosine(embed head, Perch embedding)               (windows with Perch targets)
+  - BCE(perch head, sigmoid(Perch logits)) on the species Perch knows  (same)
   - BCE(cls head, labels) for train_audio windows (primary + secondary labels of the file);
     for soundscape windows, BCE(cls head, sigmoid(Perch logits)) on the species Perch knows.
+The learning rate follows the clock (warm-up, then cosine to zero over `--hours`), so the
+schedule finishes inside the time budget whatever the speed turns out to be.
 Labeled soundscape labels are never used, so the usual CV on them stays clean.
 Writes cnn.onnx (raw 5 s audio in; `embedding` and `logits` out), a checkpoint per epoch
 and train_log.json.
@@ -35,24 +39,32 @@ SR, SEG = 32000, 160000
 
 
 def load_window(path: str, start_sec: float) -> np.ndarray:
-    """5 s from `start_sec`, zero-padded; seeks instead of decoding the whole file."""
+    """5 s from `start_sec` (< 0: a random position), zero-padded; seeks, no full decode."""
     try:
         with sf.SoundFile(path) as f:
             if f.samplerate == SR:
-                f.seek(min(int(start_sec * SR), max(f.frames - 1, 0)))
+                if start_sec < 0:
+                    start = np.random.randint(0, max(f.frames - SEG, 0) + 1)
+                else:
+                    start = int(start_sec * SR)
+                f.seek(min(start, max(f.frames - 1, 0)))
                 x = f.read(SEG, dtype="float32", always_2d=True).mean(axis=1)
                 out = np.zeros(SEG, dtype=np.float32)
                 out[: len(x)] = x
                 return out
-        return crop(read_audio(path, SR), SR, start_sec, start_sec + 5)
+        wave = read_audio(path, SR)
+        if start_sec < 0:
+            start_sec = np.random.uniform(0, max(len(wave) / SR - 5, 0))
+        return crop(wave, SR, start_sec, start_sec + 5)
     except Exception:  # noqa: BLE001 - a broken file gives silence, not a crash
         return np.zeros(SEG, dtype=np.float32)
 
 
 class Windows(Dataset):
-    def __init__(self, paths, start_sec, emb, perch, labels, is_audio, gain=True):
+    def __init__(self, paths, start_sec, emb, perch, labels, is_audio, has_target, gain=True):
         self.paths, self.start_sec = paths, start_sec
         self.emb, self.perch, self.labels, self.is_audio = emb, perch, labels, is_audio
+        self.has_target = has_target
         self.gain = gain
 
     def __len__(self) -> int:
@@ -68,18 +80,30 @@ class Windows(Dataset):
             torch.from_numpy(self.perch[i].astype(np.float32)),
             torch.from_numpy(self.labels[i]),
             torch.tensor(float(self.is_audio[i])),
+            torch.tensor(float(self.has_target[i])),
         )
 
 
-def build_windows(cfg, targets: Path):
+def build_windows(cfg, targets: Path, audio_crops: int = 4):
     species = species_list(cfg)
     index = {s: i for i, s in enumerate(species)}
     meta = load_train_meta(cfg)
     audio_dir = cfg.data_path("train_audio_dir")
     scape_dir = cfg.data_path("train_soundscapes_dir")
-    a = np.load(targets / "train_audio.npz")
     s = np.load(targets / "soundscapes.npz")
-    known = a["known"]
+    if (targets / "train_audio.npz").exists():
+        a = dict(np.load(targets / "train_audio.npz"))
+        a_has = np.ones(len(a["file_idx"]), bool)
+    else:  # labels only: random crops, no Perch targets
+        idx = np.repeat(np.arange(len(meta)), audio_crops).astype(np.int32)
+        a = {
+            "file_idx": idx,
+            "start_sec": np.full(len(idx), -1.0, np.float32),
+            "embedding": np.zeros((len(idx), s["embedding"].shape[1]), np.float16),
+            "logits": np.zeros((len(idx), s["logits"].shape[1]), np.float16),
+        }
+        a_has = np.zeros(len(idx), bool)
+    known = s["known"]
     # train_audio.npz file_idx counts rows of train.csv (all of them, in order).
     a_paths = [str(audio_dir / fn) for fn in meta["filename"]]
     a_labels = np.stack(
@@ -98,17 +122,22 @@ def build_windows(cfg, targets: Path):
         perch=np.concatenate([a["logits"], s["logits"]]),
         labels=labels,
         is_audio=np.r_[np.ones(n_a, bool), np.zeros(n_s, bool)],
+        has_target=np.r_[a_has, np.ones(n_s, bool)],
         known=known,
         n_species=len(species),
     )
 
 
-def losses(out, emb, perch, labels, is_audio, known):
-    cos = 1 - nn.functional.cosine_similarity(out["embed"].float(), emb, dim=-1).mean()
+def losses(out, emb, perch, labels, is_audio, has_target, known):
+    h = has_target
+    n_h = h.sum().clamp(min=1)
+    cos_each = 1 - nn.functional.cosine_similarity(out["embed"].float(), emb, dim=-1)
+    cos = (cos_each * h).sum() / n_h
     soft = torch.sigmoid(perch)
     bce = nn.functional.binary_cross_entropy_with_logits
     k = known[None].float()
-    distill = (bce(out["perch"].float(), soft, reduction="none") * k).sum() / (k.sum() * len(perch))
+    hk = h[:, None] * k
+    distill = (bce(out["perch"].float(), soft, reduction="none") * hk).sum() / (k.sum() * n_h)
     a = is_audio[:, None]
     cls_target = a * labels + (1 - a) * soft
     cls_mask = a + (1 - a) * k  # soundscapes: only species Perch knows
@@ -124,12 +153,18 @@ def main() -> None:
     ap.add_argument("--targets", default="auto", help="folder of perch_targets output")
     ap.add_argument("--out", default="/kaggle/working/cnn")
     ap.add_argument("--backbone", default="efficientnet_b0")
-    ap.add_argument("--epochs", type=int, default=20)
+    ap.add_argument("--epochs", type=int, default=1000, help="upper bound; --hours decides")
     ap.add_argument("--windows-per-epoch", type=int, default=130_000)
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--workers", type=int, default=4)
-    ap.add_argument("--hours", type=float, default=4.0, help="stop starting epochs after this")
+    ap.add_argument("--hours", type=float, default=4.0, help="training time budget")
+    ap.add_argument(
+        "--audio-crops",
+        type=int,
+        default=4,
+        help="random crops per train_audio file when it has no Perch targets",
+    )
     args = ap.parse_args()
 
     t0 = time.time()
@@ -141,13 +176,17 @@ def main() -> None:
     if args.targets == "auto":  # the perch-targets notebook's output, mounted as input
         from birdclef.config import find_files
 
-        targets = find_files(Path("/kaggle/input"), "train_audio.npz")[0].parent
+        targets = find_files(Path("/kaggle/input"), "soundscapes.npz")[0].parent
     print(f"targets: {targets}", flush=True)
-    w = build_windows(cfg, targets)
+    w = build_windows(cfg, targets, args.audio_crops)
     n = len(w["paths"])
     rng = np.random.default_rng(0)
     hold = rng.random(n) < 0.01  # a small held-out set to watch the distillation loss
-    print(f"{n} windows ({w['is_audio'].sum()} train_audio), {hold.sum()} held out", flush=True)
+    print(
+        f"{n} windows ({w['is_audio'].sum()} train_audio, {w['has_target'].sum()} with Perch "
+        f"targets), {hold.sum()} held out",
+        flush=True,
+    )
 
     def subset(mask, gain):
         idx = np.where(mask)[0]
@@ -158,6 +197,7 @@ def main() -> None:
             w["perch"][idx],
             w["labels"][idx],
             w["is_audio"][idx],
+            w["has_target"][idx],
             gain=gain,
         )
 
@@ -167,17 +207,24 @@ def main() -> None:
     known = torch.from_numpy(w["known"]).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
     steps_per_epoch = args.windows_per_epoch // args.batch
-    sched = torch.optim.lr_scheduler.OneCycleLR(
-        opt, max_lr=args.lr, total_steps=args.epochs * steps_per_epoch, pct_start=0.1
-    )
+    t_train = time.time()
+    budget = args.hours * 3600 - (t_train - t0)  # setup time counts against the budget
+
+    def clock_lr() -> float:
+        """Warm-up over the first 5% of the budget, then cosine to zero at the end."""
+        frac = (time.time() - t_train) / budget
+        if frac < 0.05:
+            return args.lr * max(frac / 0.05, 0.01)
+        return args.lr * 0.5 * (1 + np.cos(np.pi * min((frac - 0.05) / 0.95, 1.0)))
+
     scaler = torch.amp.GradScaler(enabled=dev.type == "cuda")
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     log = []
 
+    out_of_time = False
     for epoch in range(args.epochs):
-        if (time.time() - t0) / 3600 > args.hours:
-            print(f"time budget reached after {epoch} epochs", flush=True)
+        if out_of_time:
             break
         sampler = torch.utils.data.RandomSampler(
             train_ds, replacement=False, num_samples=steps_per_epoch * args.batch
@@ -193,36 +240,37 @@ def main() -> None:
         )
         net.train()
         te, sums = time.time(), np.zeros(3)
-        for step, (x, emb, perch, labels, is_audio) in enumerate(loader):
+        for step, (x, emb, perch, labels, is_audio, has_t) in enumerate(loader):
+            if time.time() - t_train > budget:
+                print(f"time budget reached in epoch {epoch} at step {step}", flush=True)
+                out_of_time = True
+                break
+            for g in opt.param_groups:
+                g["lr"] = clock_lr()
             x, emb, perch = x.to(dev), emb.to(dev), perch.to(dev)
-            labels, is_audio = labels.to(dev), is_audio.to(dev)
+            labels, is_audio, has_t = labels.to(dev), is_audio.to(dev), has_t.to(dev)
             with torch.autocast(dev.type, dtype=torch.float16, enabled=dev.type == "cuda"):
                 out = net(x)
-            parts = losses(out, emb, perch, labels, is_audio, known)
+            parts = losses(out, emb, perch, labels, is_audio, has_t, known)
             loss = parts[0] + 0.5 * parts[1] + parts[2]
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.step(opt)
             scaler.update()
-            sched.step()
             sums += [p.item() for p in parts]
             if step % 500 == 0:
                 print(
                     f"epoch {epoch} step {step}/{steps_per_epoch} "
-                    f"loss {loss.item():.4f} {time.time() - te:.0f}s",
+                    f"loss {loss.item():.4f} lr {clock_lr():.2e} {time.time() - te:.0f}s",
                     flush=True,
                 )
         net.eval()
         vs, vn = np.zeros(3), 0
         with torch.no_grad():
-            for x, emb, perch, labels, is_audio in DataLoader(
-                val_ds, batch_size=128, num_workers=args.workers
-            ):
+            for x, *rest in DataLoader(val_ds, batch_size=128, num_workers=args.workers):
                 with torch.autocast(dev.type, dtype=torch.float16, enabled=dev.type == "cuda"):
                     out = net(x.to(dev))
-                parts = losses(
-                    out, emb.to(dev), perch.to(dev), labels.to(dev), is_audio.to(dev), known
-                )
+                parts = losses(out, *[r.to(dev) for r in rest], known)
                 vs += np.array([p.item() for p in parts]) * len(x)
                 vn += len(x)
         rec = {

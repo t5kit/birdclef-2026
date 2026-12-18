@@ -247,17 +247,26 @@ JOBS: dict[str, Job] = {
         commands=[["python", "-c", PROBE_ONNX]],
     ),
     "perch-targets": Job(
-        description="Perch v2 (GPU) embeddings + target logits for CNN distillation",
+        description="Perch v2 (GPU) embeddings + target logits of all train_soundscapes",
         model_sources=[PERCH_V2_GPU],
         gpu=True,
-        # A generous ceiling: a timeout throws away the whole run (more GPU to redo it).
-        timeout_sec=8 * 3600,
+        # Kaggle's maximum as the ceiling: a timeout throws away the run (more GPU to redo it).
+        # The GPU time actually used is bounded by --hours below.
+        timeout_sec=12 * 3600,
         commands=[
             # A quick end-to-end check first, so a bug fails in minutes, not hours.
             ["python", "-m", "birdclef.cnn.perch_targets", "--limit", "20", "--out", "/tmp/check"],
-            # Expected ~1.5 h (Perch ~7 ms per window); stops taking new files after 2.5 h
-            # and saves what it has, so a slow run still leaves usable targets.
-            ["python", "-m", "birdclef.cnn.perch_targets", "--hours", "2.5"],
+            # Soundscapes only (~128k windows, expected ~20-30 min); train_audio is trained on
+            # its labels with random crops instead. Stops taking new files after 1 h and saves.
+            [
+                "python",
+                "-m",
+                "birdclef.cnn.perch_targets",
+                "--sources",
+                "soundscapes",
+                "--hours",
+                "1",
+            ],
         ],
     ),
     "train-cnn": Job(
@@ -265,13 +274,12 @@ JOBS: dict[str, Job] = {
         input_jobs=["perch-targets"],
         gpu=True,
         internet=True,  # pretrained ImageNet weights from timm, onnx from PyPI
-        # A generous ceiling (Kaggle allows 12 h); the GPU time actually used is set by
-        # --hours below. A timeout would lose the run, so never cut it close.
-        timeout_sec=10 * 3600,
+        # Kaggle's maximum as the ceiling; the GPU time actually used is set by --hours below
+        # (the learning-rate schedule runs on the clock and ends there, then the export).
+        timeout_sec=12 * 3600,
         commands=[
             ["python", "-m", "pip", "install", "-q", "onnx"],
-            # Stops starting new epochs after 3.5 h, then exports (budget agreed with the user).
-            ["python", "-m", "birdclef.cnn.train_cnn", "--epochs", "20", "--hours", "3.5"],
+            ["python", "-m", "birdclef.cnn.train_cnn", "--hours", "3.5"],
         ],
     ),
     "probe-gpu": Job(
