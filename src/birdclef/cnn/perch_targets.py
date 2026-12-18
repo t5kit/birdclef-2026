@@ -44,6 +44,22 @@ def windows_of(args: tuple[str, int]) -> tuple[np.ndarray, np.ndarray] | None:
     return out, starts * 5.0
 
 
+def bounded_imap(pool, func, jobs: list, chunk: int = 128):
+    """pool.imap with at most two chunks in flight.
+
+    Plain imap queues every result: when decoding outpaces the GPU, the raw audio of
+    thousands of files piles up in memory (7.7 MB per soundscape) until the process is killed.
+    """
+    chunks = [jobs[i : i + chunk] for i in range(0, len(jobs), chunk)]
+    pending = pool.map_async(func, chunks[0], chunksize=4) if chunks else None
+    for i in range(len(chunks)):
+        done = pending.get()
+        if i + 1 < len(chunks):
+            pending = pool.map_async(func, chunks[i + 1], chunksize=4)
+        yield from done
+        del done
+
+
 def find_perch(root: Path) -> Path:
     for pb in sorted(root.rglob("saved_model.pb")):
         if "perch_v2" in str(pb) and "cpu" not in str(pb):
@@ -88,7 +104,7 @@ def run(
     done = 0
     with Pool(4) as pool:
         jobs = [(p, max_windows) for p in paths]
-        for k, res in enumerate(pool.imap(windows_of, jobs, chunksize=8), 1):
+        for k, res in enumerate(bounded_imap(pool, windows_of, jobs), 1):
             done = k
             if res is not None:
                 buf_x.append(res[0])
