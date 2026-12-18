@@ -51,7 +51,16 @@ def find_perch(root: Path) -> Path:
     raise FileNotFoundError("Perch v2 (GPU) SavedModel not found under /kaggle/input")
 
 
-def run(paths: list[str], max_windows: int, f, target_col: np.ndarray, out: Path, batch: int):
+def run(
+    paths: list[str],
+    max_windows: int,
+    f,
+    target_col: np.ndarray,
+    out: Path,
+    batch: int,
+    deadline: float = float("inf"),
+):
+    """Stops taking new files at `deadline` (time.time()) and saves what it has."""
     known = target_col >= 0
     cols = np.where(known)[0]
     file_idx, starts, embs, logits = [], [], [], []
@@ -61,10 +70,14 @@ def run(paths: list[str], max_windows: int, f, target_col: np.ndarray, out: Path
     def flush():
         x = np.concatenate(buf_x)
         for i in range(0, len(x), batch):
-            o = f(inputs=x[i : i + batch])
-            embs.append(o["embedding"].numpy().astype(np.float16))
-            lg = np.zeros((len(o["label"]), len(target_col)), dtype=np.float16)
-            lg[:, cols] = o["label"].numpy()[:, target_col[cols]]
+            xb = x[i : i + batch]
+            m = len(xb)
+            if m < batch:  # one fixed input shape: every new shape costs an XLA compile
+                xb = np.concatenate([xb, np.zeros((batch - m, xb.shape[1]), xb.dtype)])
+            o = f(inputs=xb)
+            embs.append(o["embedding"].numpy()[:m].astype(np.float16))
+            lg = np.zeros((m, len(target_col)), dtype=np.float16)
+            lg[:, cols] = o["label"].numpy()[:m, target_col[cols]]
             logits.append(lg)
         for fi, st in buf_meta:
             file_idx.append(np.full(len(st), fi, dtype=np.int32))
@@ -72,21 +85,36 @@ def run(paths: list[str], max_windows: int, f, target_col: np.ndarray, out: Path
         buf_x.clear()
         buf_meta.clear()
 
+    done = 0
     with Pool(4) as pool:
         jobs = [(p, max_windows) for p in paths]
         for k, res in enumerate(pool.imap(windows_of, jobs, chunksize=8), 1):
+            done = k
             if res is not None:
                 buf_x.append(res[0])
                 buf_meta.append((k - 1, res[1]))
             if sum(len(x) for x in buf_x) >= 1024:
                 flush()
-            if k % 2000 == 0:
-                print(f"{out.name}: {k}/{len(paths)} files, {time.time() - t0:.0f}s", flush=True)
+            if k % 500 == 0:
+                n = sum(len(s) for s in starts)
+                dt = time.time() - t0
+                print(
+                    f"{out.name}: {k}/{len(paths)} files, {n} windows, {dt:.0f}s "
+                    f"({n / max(dt, 1e-9):.0f} windows/s)",
+                    flush=True,
+                )
+            if time.time() > deadline:
+                print(f"{out.name}: time budget reached after {k} files; saving them", flush=True)
+                pool.terminate()
+                break
     if buf_x:
         flush()
+    if not starts:
+        print(f"{out.name}: no windows, not saved", flush=True)
+        return
     np.savez(
         out,
-        files=np.array([Path(p).name for p in paths]),
+        files=np.array([Path(p).name for p in paths[:done]]),
         file_idx=np.concatenate(file_idx),
         start_sec=np.concatenate(starts),
         embedding=np.concatenate(embs),
@@ -94,7 +122,7 @@ def run(paths: list[str], max_windows: int, f, target_col: np.ndarray, out: Path
         known=known,
     )
     n = sum(len(s) for s in starts)
-    print(f"{out}: {len(paths)} files, {n} windows, {time.time() - t0:.0f}s", flush=True)
+    print(f"{out}: {done} files, {n} windows, {time.time() - t0:.0f}s", flush=True)
 
 
 def main() -> None:
@@ -104,6 +132,12 @@ def main() -> None:
     ap.add_argument("--max-windows", type=int, default=24, help="per train_audio file")
     ap.add_argument("--batch", type=int, default=128)
     ap.add_argument("--limit", type=int, help="first N files of each source (quick checks)")
+    ap.add_argument(
+        "--hours",
+        type=float,
+        default=float("inf"),
+        help="time budget: stop taking new files after this and save what is done",
+    )
     args = ap.parse_args()
 
     import tensorflow as tf  # Kaggle's image has it
@@ -128,8 +162,9 @@ def main() -> None:
     audio = [str(audio_dir / fn) for fn in meta["filename"]]
     if args.limit:
         scapes, audio = scapes[: args.limit], audio[: args.limit]
-    run(scapes, 12, f, target_col, out / "soundscapes.npz", args.batch)
-    run(audio, args.max_windows, f, target_col, out / "train_audio.npz", args.batch)
+    deadline = time.time() + args.hours * 3600
+    run(scapes, 12, f, target_col, out / "soundscapes.npz", args.batch, deadline)
+    run(audio, args.max_windows, f, target_col, out / "train_audio.npz", args.batch, deadline)
 
 
 if __name__ == "__main__":

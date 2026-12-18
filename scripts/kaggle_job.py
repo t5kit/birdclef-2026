@@ -255,7 +255,9 @@ JOBS: dict[str, Job] = {
         commands=[
             # A quick end-to-end check first, so a bug fails in minutes, not hours.
             ["python", "-m", "birdclef.cnn.perch_targets", "--limit", "20", "--out", "/tmp/check"],
-            ["python", "-m", "birdclef.cnn.perch_targets"],
+            # Expected ~1.5 h (Perch ~7 ms per window); stops taking new files after 2.5 h
+            # and saves what it has, so a slow run still leaves usable targets.
+            ["python", "-m", "birdclef.cnn.perch_targets", "--hours", "2.5"],
         ],
     ),
     "train-cnn": Job(
@@ -314,11 +316,18 @@ def log(msg):
 
 def run(cmd):
     log("$ " + " ".join(cmd))
-    env = dict(os.environ, PYTHONPATH=str(WORK / "src"))
-    proc = subprocess.run(cmd, cwd="/kaggle/working", env=env, capture_output=True, text=True)
-    out = (proc.stdout + proc.stderr).strip()
-    if out:
-        log(out[-6000:])
+    env = dict(os.environ, PYTHONPATH=str(WORK / "src"), PYTHONUNBUFFERED="1")
+    # Stream the output line by line, so progress is visible while a long job runs and
+    # is kept if the job is stopped (a timeout keeps the log but not buffered output).
+    proc = subprocess.Popen(cmd, cwd="/kaggle/working", env=env, text=True, bufsize=1,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    with LOG.open("a") as f:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            if "cuda_timer.cc" not in line:  # thousands of harmless XLA autotune notes
+                f.write(line)
+                f.flush()
+    proc.wait()
     if proc.returncode != 0:
         raise SystemExit(f"command failed ({{proc.returncode}}): {{cmd}}")
 
