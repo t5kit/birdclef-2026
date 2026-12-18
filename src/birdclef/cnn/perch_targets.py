@@ -1,0 +1,136 @@
+"""Perch v2 targets for distillation: run on a GPU (Kaggle), output stays on Kaggle.
+
+  python -m birdclef.cnn.perch_targets --paths kaggle --out /kaggle/working/targets
+
+Writes train_audio.npz and soundscapes.npz, each with
+  files (n_files,), file_idx / start_sec (n_windows,), embedding (n_windows, 1536) float16,
+  logits (n_windows, n_species) float16 (0 where Perch lacks the species), known (n_species,)
+"""
+
+from __future__ import annotations
+
+import argparse
+import time
+from multiprocessing import Pool
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from birdclef.config import load_config
+from birdclef.dataio.audio import read_audio
+from birdclef.dataio.tables import load_train_meta, species_list
+from birdclef.features import perch_target_index
+
+SR, SEG = 32000, 160000
+
+
+def windows_of(args: tuple[str, int]) -> tuple[np.ndarray, np.ndarray] | None:
+    """Consecutive 5 s windows (last one zero-padded); evenly spaced if more than max_windows."""
+    path, max_windows = args
+    try:
+        wave = read_audio(path, SR)
+    except Exception as e:  # noqa: BLE001
+        print(f"failed: {Path(path).name}: {e}", flush=True)
+        return None
+    n = max(1, -(-len(wave) // SEG))
+    starts = np.arange(n)
+    if n > max_windows:
+        starts = np.unique(np.linspace(0, n - 1, max_windows).round().astype(int))
+    out = np.zeros((len(starts), SEG), dtype=np.float32)
+    for i, s in enumerate(starts):
+        chunk = wave[s * SEG : (s + 1) * SEG]
+        out[i, : len(chunk)] = chunk
+    return out, starts * 5.0
+
+
+def find_perch(root: Path) -> Path:
+    for pb in sorted(root.rglob("saved_model.pb")):
+        if "perch_v2" in str(pb) and "cpu" not in str(pb):
+            return pb.parent
+    raise FileNotFoundError("Perch v2 (GPU) SavedModel not found under /kaggle/input")
+
+
+def run(paths: list[str], max_windows: int, f, target_col: np.ndarray, out: Path, batch: int):
+    known = target_col >= 0
+    cols = np.where(known)[0]
+    file_idx, starts, embs, logits = [], [], [], []
+    buf_x, buf_meta = [], []
+    t0 = time.time()
+
+    def flush():
+        x = np.concatenate(buf_x)
+        for i in range(0, len(x), batch):
+            o = f(inputs=x[i : i + batch])
+            embs.append(o["embedding"].numpy().astype(np.float16))
+            lg = np.zeros((len(o["label"]), len(target_col)), dtype=np.float16)
+            lg[:, cols] = o["label"].numpy()[:, target_col[cols]]
+            logits.append(lg)
+        for fi, st in buf_meta:
+            file_idx.append(np.full(len(st), fi, dtype=np.int32))
+            starts.append(st.astype(np.float32))
+        buf_x.clear()
+        buf_meta.clear()
+
+    with Pool(4) as pool:
+        jobs = [(p, max_windows) for p in paths]
+        for k, res in enumerate(pool.imap(windows_of, jobs, chunksize=8), 1):
+            if res is not None:
+                buf_x.append(res[0])
+                buf_meta.append((k - 1, res[1]))
+            if sum(len(x) for x in buf_x) >= 1024:
+                flush()
+            if k % 2000 == 0:
+                print(f"{out.name}: {k}/{len(paths)} files, {time.time() - t0:.0f}s", flush=True)
+    if buf_x:
+        flush()
+    np.savez(
+        out,
+        files=np.array([Path(p).name for p in paths]),
+        file_idx=np.concatenate(file_idx),
+        start_sec=np.concatenate(starts),
+        embedding=np.concatenate(embs),
+        logits=np.concatenate(logits),
+        known=known,
+    )
+    n = sum(len(s) for s in starts)
+    print(f"{out}: {len(paths)} files, {n} windows, {time.time() - t0:.0f}s", flush=True)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--paths", default="kaggle")
+    ap.add_argument("--out", default="/kaggle/working/targets")
+    ap.add_argument("--max-windows", type=int, default=24, help="per train_audio file")
+    ap.add_argument("--batch", type=int, default=128)
+    ap.add_argument("--limit", type=int, help="first N files of each source (quick checks)")
+    args = ap.parse_args()
+
+    import tensorflow as tf  # Kaggle's image has it
+
+    for g in tf.config.list_physical_devices("GPU"):
+        tf.config.experimental.set_memory_growth(g, True)
+    cfg = load_config("exp004", paths=args.paths)
+    model_dir = find_perch(Path("/kaggle/input") if args.paths == "kaggle" else cfg.data_root)
+    f = tf.saved_model.load(str(model_dir)).signatures["serving_default"]
+    labels = next(model_dir.rglob("labels.csv"))
+    perch_names = labels.read_text().splitlines()[1:]
+    tax = pd.read_csv(cfg.data_path("taxonomy_csv"))
+    sci = dict(zip(tax["primary_label"].astype(str), tax["scientific_name"], strict=True))
+    target_col = perch_target_index(perch_names, [sci.get(s, "") for s in species_list(cfg)])
+    print(f"model {model_dir.name} | targets known to Perch: {(target_col >= 0).sum()}")
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    scapes = sorted(str(p) for p in cfg.data_path("train_soundscapes_dir").glob("*.ogg"))
+    meta = load_train_meta(cfg)
+    audio_dir = cfg.data_path("train_audio_dir")
+    audio = [str(audio_dir / fn) for fn in meta["filename"]]
+    if args.limit:
+        scapes, audio = scapes[: args.limit], audio[: args.limit]
+    run(scapes, 12, f, target_col, out / "soundscapes.npz", args.batch)
+    run(audio, args.max_windows, f, target_col, out / "train_audio.npz", args.batch)
+
+
+if __name__ == "__main__":
+    main()

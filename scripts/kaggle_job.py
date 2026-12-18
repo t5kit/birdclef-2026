@@ -13,7 +13,8 @@ goes there instead of the data coming here.
 How it works:
 - src/, configs/ and pyproject.toml are packed into a tar.gz that is embedded in run.py.
   On Kaggle it is unpacked to /tmp and the job's commands run with PYTHONPATH=src.
-- Notebooks are always private, CPU only, without internet (as the competition requires).
+- Notebooks are always private. Submission notebooks are CPU only and without internet (as the
+  competition requires); a training or probe job may set `gpu` / `internet` (GPU quota: ask).
 - The work folder kaggle_jobs/<job>/ holds your Kaggle user name, so it is git-ignored.
 - `output` only downloads logs and small text files; models stay on Kaggle.
 - `submit` refuses to run without --yes: submitting is a decision for a human.
@@ -51,6 +52,8 @@ class Job:
     model_sources: list[str] = field(default_factory=list)  # Kaggle Models mounted as input
     datasets: list[str] = field(default_factory=list)  # your private datasets (slugs) as input
     wheels: list[str] = field(default_factory=list)  # pip packages installed from WHEELS_DATASET
+    gpu: bool = False  # only for training / probes; uses the free GPU quota (ask first)
+    internet: bool = False  # e.g. pretrained weights; never for submission notebooks
 
 
 def _exp_jobs(exp: str, name: str) -> dict[str, Job]:
@@ -132,6 +135,88 @@ print({k: tuple(v.shape) for k, v in out.items()})
 """
 
 
+PERCH_V2_GPU = "google/bird-vocalization-classifier/tensorFlow2/perch_v2/2"
+
+# GPU probe, part 1: Perch v2 (TensorFlow) on the GPU, and how fast 4 CPUs decode train_audio.
+PROBE_GPU_PERCH = r"""
+import os, subprocess, time
+from multiprocessing import Pool
+from pathlib import Path
+import numpy as np
+print(subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv"],
+                     capture_output=True, text=True).stdout)
+import tensorflow as tf
+gpus = tf.config.list_physical_devices("GPU")
+for g in gpus:
+    tf.config.experimental.set_memory_growth(g, True)
+print("tensorflow", tf.__version__, "| gpus", gpus, "| cpus", os.cpu_count())
+model_dir = next(p.parent for p in Path("/kaggle/input").rglob("saved_model.pb") if "cpu" not in str(p))
+print("model", model_dir)
+t = time.time()
+f = tf.saved_model.load(str(model_dir)).signatures["serving_default"]
+print(f"loaded in {time.time() - t:.1f}s")
+for bs in (32, 128, 256):
+    x = np.random.uniform(-0.3, 0.3, (bs, 160000)).astype(np.float32)
+    out = f(inputs=x)
+    t, n = time.time(), 0
+    while time.time() - t < 20:
+        f(inputs=x)["embedding"].numpy()
+        n += bs
+    print(f"perch gpu batch {bs}: {(time.time() - t) / n * 1000:.2f} ms per 5 s window")
+print({k: tuple(v.shape) for k, v in out.items()})
+
+from birdclef.config import load_config
+from birdclef.dataio.audio import read_audio
+cfg = load_config("exp000", paths="kaggle")
+files = sorted(str(p) for p in cfg.data_path("train_audio_dir").rglob("*.ogg"))
+sample = files[:: max(1, len(files) // 200)][:200]
+def load(p):
+    w = read_audio(p, 32000)
+    return len(w) / 32000
+t = time.time()
+with Pool(4) as pool:
+    secs = pool.map(load, sample)
+dt = time.time() - t
+print(f"decode: {len(sample)} files ({sum(secs) / 60:.0f} min of audio) in {dt:.1f}s with 4 procs "
+      f"-> ~{dt / len(sample) * len(files) / 60:.0f} min for all {len(files)} train_audio files")
+"""
+
+# GPU probe, part 2: one training step of candidate CNNs on log-mel (PyTorch, timm, AMP).
+PROBE_GPU_CNN = r"""
+import time, importlib.util, subprocess, sys
+if importlib.util.find_spec("timm") is None:
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "timm"], check=True)
+import torch, timm, torchaudio
+print("torch", torch.__version__, "| timm", timm.__version__, "| cuda", torch.cuda.get_device_name(0))
+dev = "cuda"
+mel = torchaudio.transforms.MelSpectrogram(32000, n_fft=2048, hop_length=320, n_mels=128,
+                                           f_min=50, f_max=14000).to(dev)
+for name in ("efficientnet_b0", "tf_efficientnetv2_s", "eca_nfnet_l0"):
+    for bs in (64,):
+        model = timm.create_model(name, pretrained=True, in_chans=1, num_classes=234 + 1536).to(dev)
+        opt = torch.optim.AdamW(model.parameters(), 1e-3)
+        scaler = torch.amp.GradScaler()
+        x = torch.randn(bs, 160000, device=dev) * 0.1
+        y = torch.rand(bs, 234 + 1536, device=dev)
+        def step():
+            with torch.autocast("cuda", dtype=torch.float16):
+                spec = (mel(x) + 1e-6).log()[:, None]
+                loss = torch.nn.functional.mse_loss(model(spec).float(), y)
+            opt.zero_grad(); scaler.scale(loss).backward(); scaler.step(opt); scaler.update()
+        for _ in range(5):
+            step()
+        torch.cuda.synchronize(); t = time.time()
+        for _ in range(30):
+            step()
+        torch.cuda.synchronize(); dt = (time.time() - t) / 30
+        n = 130_000  # about train_audio crops + soundscape windows per epoch
+        print(f"{name} batch {bs}: {dt * 1000:.0f} ms/step -> {n / bs * dt / 60:.0f} min per "
+              f"epoch of {n} windows | peak mem {torch.cuda.max_memory_allocated() / 2**30:.1f} GB")
+        del model, opt
+        torch.cuda.empty_cache(); torch.cuda.reset_peak_memory_stats()
+"""
+
+
 def model_dataset(exp: str) -> str:
     return f"birdclef-{exp}-model"
 
@@ -160,6 +245,37 @@ JOBS: dict[str, Job] = {
         datasets=[PERCH_ONNX_DATASET, WHEELS_DATASET],
         wheels=["onnxruntime"],
         commands=[["python", "-c", PROBE_ONNX]],
+    ),
+    "perch-targets": Job(
+        description="Perch v2 (GPU) embeddings + target logits for CNN distillation",
+        model_sources=[PERCH_V2_GPU],
+        gpu=True,
+        timeout_sec=3 * 3600,
+        commands=[
+            # A quick end-to-end check first, so a bug fails in minutes, not hours.
+            ["python", "-m", "birdclef.cnn.perch_targets", "--limit", "20", "--out", "/tmp/check"],
+            ["python", "-m", "birdclef.cnn.perch_targets"],
+        ],
+    ),
+    "train-cnn": Job(
+        description="Train the Perch-distilled CNN (EfficientNet-B0) and export it to ONNX",
+        input_jobs=["perch-targets"],
+        gpu=True,
+        internet=True,  # pretrained ImageNet weights from timm, onnx from PyPI
+        timeout_sec=6 * 3600,
+        commands=[
+            ["python", "-m", "pip", "install", "-q", "onnx"],
+            # Stops starting new epochs after 3.5 h, so the GPU use stays within budget.
+            ["python", "-m", "birdclef.cnn.train_cnn", "--epochs", "20", "--hours", "3.5"],
+        ],
+    ),
+    "probe-gpu": Job(
+        description="Time Perch v2 on the GPU, audio decoding, and CNN training steps",
+        model_sources=[PERCH_V2_GPU],
+        gpu=True,
+        internet=True,  # pretrained CNN weights from timm
+        timeout_sec=3600,
+        commands=[["python", "-c", PROBE_GPU_PERCH], ["python", "-c", PROBE_GPU_CNN]],
     ),
     "probe-perch": Job(
         description="Check that Perch v2 (CPU) loads on Kaggle and time it",
@@ -342,9 +458,9 @@ def build(job_name: str) -> Path:
         "language": "python",
         "kernel_type": "script",
         "is_private": True,
-        "enable_gpu": False,
+        "enable_gpu": job.gpu,
         "enable_tpu": False,
-        "enable_internet": False,
+        "enable_internet": job.internet and not job.submission,
         "dataset_sources": [f"{user}/{d}" for d in job.datasets],
         "kernel_sources": [f"{user}/{slug(j)}" for j in job.input_jobs],
         "competition_sources": [COMPETITION],

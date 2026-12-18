@@ -112,10 +112,11 @@ def cmd_split(args: argparse.Namespace) -> int:
 
 
 def cmd_preprocess(args: argparse.Namespace) -> int:
-    from birdclef.preprocess import run_preprocess
+    from birdclef.preprocess import run_preprocess, run_preprocess_soundscapes
 
     cfg = load_config(args.exp, paths=args.paths)
-    run_preprocess(cfg, limit=args.limit, n_jobs=args.n_jobs, overwrite=args.overwrite)
+    run = run_preprocess_soundscapes if args.soundscapes else run_preprocess
+    run(cfg, limit=args.limit, n_jobs=args.n_jobs, overwrite=args.overwrite)
     return 0
 
 
@@ -187,6 +188,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, help="only the first N files (quick checks)")
     p.add_argument("--n-jobs", type=int, default=1)
     p.add_argument("--overwrite", action="store_true")
+    p.add_argument(
+        "--soundscapes",
+        action="store_true",
+        help="cache every window of every train_soundscapes file (for whole-file models)",
+    )
     p = add("train", cmd_train, exp=True)
     p.add_argument("--no-log", action="store_true")
     p.add_argument("--no-cv", action="store_true", help="only fit and save the final model")

@@ -3,6 +3,9 @@
 Two sources:
   - train_audio: focal recordings (xeno-canto / iNaturalist), a few 5-second crops per file
   - train_soundscapes: expert-labeled 5-second segments (used for validation, and training)
+
+`--soundscapes` instead caches every 5-second window of every train_soundscapes file
+(labeled or not) in a second file, for models that look at a whole file at once.
 """
 
 from __future__ import annotations
@@ -77,6 +80,16 @@ def _soundscape_job(args: tuple[str, list[tuple[float, float]]]) -> np.ndarray |
         return None
 
 
+def full_file_job(path: str) -> np.ndarray | None:
+    """All 5-second segments of a soundscape (features, or raw audio for a big model)."""
+    try:
+        wave = read_audio(path, _WORKER["sr"])
+        return _finish(split_segments(wave, _WORKER["sr"], _WORKER["seg"]))
+    except Exception as e:  # noqa: BLE001
+        print(f"[preprocess] failed: {Path(path).name}: {e}")
+        return None
+
+
 def _chunked_map(pool, func, jobs: list) -> Iterator:
     """pool.map in chunks, keeping one chunk in flight while the caller works on the last."""
     chunks = [jobs[i : i + CHUNK] for i in range(0, len(jobs), CHUNK)]
@@ -119,6 +132,47 @@ def map_files(func, jobs: list, init: tuple, n_jobs: int, model=None, label: str
 
 def feature_cache_path(cfg: Config) -> Path:
     return cfg.processed_root / cache_name(cfg["features"], cfg["audio"])
+
+
+def soundscape_cache_path(cfg: Config) -> Path:
+    path = feature_cache_path(cfg)
+    return path.with_name(path.stem + "_soundscapes.npz")
+
+
+def run_preprocess_soundscapes(
+    cfg: Config, *, limit: int | None = None, n_jobs: int = 1, overwrite: bool = False
+) -> Path:
+    """Every window of every train_soundscapes file -> X (files, windows, dim) as float16."""
+    out = soundscape_cache_path(cfg)
+    if out.exists() and not overwrite:
+        print(f"[preprocess] cache exists, skipping: {out}")
+        return out
+    t0 = time.time()
+    paths = sorted(str(p) for p in cfg.data_path("train_soundscapes_dir").glob("*.ogg"))
+    if limit:
+        paths = paths[:limit]
+    read_only = runs_in_main_process(cfg["features"])
+    init = (cfg["features"], cfg.sample_rate, cfg.segment_sec, read_only)
+    model = None
+    if read_only:
+        model = build_extractor(cfg["features"], cfg.sample_rate, **extractor_context(cfg))
+    feats = map_files(full_file_job, paths, init, n_jobs, model, "all soundscapes")
+    n_win = max((len(f) for f in feats if f is not None), default=0)
+    dim = extractor_dim(cfg["features"], len(species_list(cfg)))
+    X = np.zeros((len(paths), n_win, dim), dtype=np.float16)
+    n_valid = np.zeros(len(paths), dtype=np.int16)
+    for i, f in enumerate(feats):
+        if f is not None:
+            X[i, : len(f)] = f[:n_win]
+            n_valid[i] = min(len(f), n_win)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(out, X=X, n_valid=n_valid, files=np.array([Path(p).name for p in paths]))
+    n_fail = sum(f is None for f in feats)
+    print(
+        f"[preprocess] {len(paths)} soundscapes x {n_win} windows, {n_fail} failed files, "
+        f"{time.time() - t0:.0f}s -> {out}"
+    )
+    return out
 
 
 def run_preprocess(
