@@ -128,6 +128,25 @@ def build_windows(cfg, targets: Path, audio_crops: int = 4):
     )
 
 
+def _available_gb() -> float | None:
+    try:
+        with open("/proc/meminfo") as f:
+            info = dict(line.split(":", 1) for line in f)
+        return int(info["MemAvailable"].split()[0]) / 2**20
+    except (OSError, KeyError, ValueError):
+        return None  # not Linux
+
+
+def memory_note() -> str:
+    gb = _available_gb()
+    return "mem n/a" if gb is None else f"mem available {gb:.1f} GB"
+
+
+def low_memory(min_gb: float = 2.0) -> bool:
+    gb = _available_gb()
+    return gb is not None and gb < min_gb
+
+
 def losses(out, emb, perch, labels, is_audio, has_target, known):
     h = has_target
     n_h = h.sum().clamp(min=1)
@@ -223,21 +242,30 @@ def main() -> None:
     log = []
 
     out_of_time = False
+    # One loader for the whole run (persistent workers): new workers every epoch made the
+    # first full run grow in memory until it was killed. A new random subset each epoch.
+    sampler = torch.utils.data.RandomSampler(
+        train_ds, replacement=False, num_samples=steps_per_epoch * args.batch
+    )
+    loader = DataLoader(
+        train_ds,
+        batch_size=args.batch,
+        sampler=sampler,
+        num_workers=args.workers,
+        drop_last=True,
+        pin_memory=True,
+        persistent_workers=args.workers > 0,
+    )
+    val_loader = DataLoader(
+        val_ds,
+        batch_size=128,
+        num_workers=min(args.workers, 2),
+        persistent_workers=args.workers > 0,
+    )
+    bad_steps = 0
     for epoch in range(args.epochs):
         if out_of_time:
             break
-        sampler = torch.utils.data.RandomSampler(
-            train_ds, replacement=False, num_samples=steps_per_epoch * args.batch
-        )
-        loader = DataLoader(
-            train_ds,
-            batch_size=args.batch,
-            sampler=sampler,
-            num_workers=args.workers,
-            drop_last=True,
-            pin_memory=True,
-            persistent_workers=False,
-        )
         net.train()
         te, sums = time.time(), np.zeros(3)
         for step, (x, emb, perch, labels, is_audio, has_t) in enumerate(loader):
@@ -253,6 +281,19 @@ def main() -> None:
                 out = net(x)
             parts = losses(out, emb, perch, labels, is_audio, has_t, known)
             loss = parts[0] + 0.5 * parts[1] + parts[2]
+            # Fail fast instead of spending the GPU budget on a broken run.
+            bad_steps = 0 if torch.isfinite(loss) else bad_steps + 1
+            if bad_steps >= 20:
+                raise SystemExit(
+                    f"loss not finite for 20 steps in a row (epoch {epoch}, step {step}); stopping"
+                )
+            if step % 100 == 0 and low_memory():
+                print(
+                    f"memory low ({memory_note()}); stopping training to save and export",
+                    flush=True,
+                )
+                out_of_time = True
+                break
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.step(opt)
@@ -261,13 +302,14 @@ def main() -> None:
             if step % 500 == 0:
                 print(
                     f"epoch {epoch} step {step}/{steps_per_epoch} "
-                    f"loss {loss.item():.4f} lr {clock_lr():.2e} {time.time() - te:.0f}s",
+                    f"loss {loss.item():.4f} lr {clock_lr():.2e} {time.time() - te:.0f}s "
+                    f"| {memory_note()}",
                     flush=True,
                 )
         net.eval()
         vs, vn = np.zeros(3), 0
         with torch.no_grad():
-            for x, *rest in DataLoader(val_ds, batch_size=128, num_workers=args.workers):
+            for x, *rest in val_loader:
                 with torch.autocast(dev.type, dtype=torch.float16, enabled=dev.type == "cuda"):
                     out = net(x.to(dev))
                 parts = losses(out, *[r.to(dev) for r in rest], known)

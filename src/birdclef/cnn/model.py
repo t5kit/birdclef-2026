@@ -69,7 +69,12 @@ class DistilledCNN(nn.Module):
         self.dropout = nn.Dropout(0.2)
 
     def features(self, wave: torch.Tensor) -> torch.Tensor:
-        return self.backbone(self.norm(self.frontend(wave)))
+        # The front end always runs in float32: under float16 autocast the STFT power of loud
+        # audio exceeds 65504 (about 1 window in 15 of train_audio), and inf * 0 in the mel
+        # matmul gives NaN, which BatchNorm spreads to the whole batch.
+        with torch.autocast(wave.device.type, enabled=False):
+            x = self.norm(self.frontend(wave.float()))
+        return self.backbone(x)
 
     def forward(self, wave: torch.Tensor) -> dict[str, torch.Tensor]:
         h = self.dropout(self.features(wave))
