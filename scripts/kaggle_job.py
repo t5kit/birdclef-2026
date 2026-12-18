@@ -250,7 +250,8 @@ JOBS: dict[str, Job] = {
         description="Perch v2 (GPU) embeddings + target logits for CNN distillation",
         model_sources=[PERCH_V2_GPU],
         gpu=True,
-        timeout_sec=3 * 3600,
+        # A generous ceiling: a timeout throws away the whole run (more GPU to redo it).
+        timeout_sec=8 * 3600,
         commands=[
             # A quick end-to-end check first, so a bug fails in minutes, not hours.
             ["python", "-m", "birdclef.cnn.perch_targets", "--limit", "20", "--out", "/tmp/check"],
@@ -262,10 +263,12 @@ JOBS: dict[str, Job] = {
         input_jobs=["perch-targets"],
         gpu=True,
         internet=True,  # pretrained ImageNet weights from timm, onnx from PyPI
-        timeout_sec=6 * 3600,
+        # A generous ceiling (Kaggle allows 12 h); the GPU time actually used is set by
+        # --hours below. A timeout would lose the run, so never cut it close.
+        timeout_sec=10 * 3600,
         commands=[
             ["python", "-m", "pip", "install", "-q", "onnx"],
-            # Stops starting new epochs after 3.5 h, so the GPU use stays within budget.
+            # Stops starting new epochs after 3.5 h, then exports (budget agreed with the user).
             ["python", "-m", "birdclef.cnn.train_cnn", "--epochs", "20", "--hours", "3.5"],
         ],
     ),
