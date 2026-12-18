@@ -261,6 +261,28 @@ train_audio crops stay at 1x).
   (site folds 0, 3, 4 by 0.007-0.027; species folds 2, 3 by 0.003-0.029). The gain comes
   from better calibration across files more than from every file getting better.
 
+## Tried and dropped: MLP head on Perch embeddings (2026-12-18)
+
+Screened with a scratch script (not a pipeline experiment): scikit-learn `MLPClassifier`
+(multi-label, sample_weight 10 for soundscape rows, adam, batch 256), then the same Perch
+logit blend and post-processing as exp004. Scores are pooled / trainable.
+
+| head                          | site          | species       |
+|-------------------------------|---------------|---------------|
+| exp004 logreg                 | 0.675 / 0.875 | 0.819 / 0.918 |
+| MLP 512, 20 epochs            | 0.782 / 0.863 | 0.801 / 0.862 |
+| MLP 1024, 30 epochs, alpha .01| 0.833 / 0.877 | 0.819 / 0.849 |
+| MLP 512, 10 epochs            | 0.741 / 0.850 | 0.804 / 0.883 |
+| 0.75 logreg + 0.25 MLP 1024   | 0.682 / 0.887 | 0.812 / 0.909 |
+
+- The MLP's site pooled jump comes from species with no training positive in the fold: a
+  shared hidden layer still ranks them (mean AUC 0.70 over 18 such species) where logreg
+  gives a constant. Not a leak (validation labels are not used), but the final model sees
+  soundscape positives for those species, so this should not carry over to the LB.
+- On trainable species the MLP is worse, and mixing it in costs species-fold score. Not
+  pursued. Public 0.93+ notebooks likely gain from modelling the 12 windows of a file
+  together and from soundscape-heavy training, not from a deeper per-window head.
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests
