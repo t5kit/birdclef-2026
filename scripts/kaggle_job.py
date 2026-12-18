@@ -428,7 +428,11 @@ def kaggle(*args: str, check: bool = True) -> str:
     proc = subprocess.run([sys.executable, "-m", "kaggle", *args], capture_output=True, text=True)
     out = (proc.stdout + proc.stderr).strip()
     if check and proc.returncode != 0:
-        raise SystemExit(f"kaggle {' '.join(args)} failed:\n{out}")
+        # Kernel and dataset refs are "<account>/birdclef-...": keep the account out of logs.
+        msg = re.sub(
+            r"[\w.-]+/(birdclef-)", r"<user>/\1", f"kaggle {' '.join(args)} failed:\n{out}"
+        )
+        raise SystemExit(mask(msg))
     return out
 
 
