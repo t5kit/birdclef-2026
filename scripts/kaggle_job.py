@@ -16,7 +16,8 @@ How it works:
 - Notebooks are always private. Submission notebooks are CPU only and without internet (as the
   competition requires); a training or probe job may set `gpu` / `internet` (GPU quota: ask).
 - The work folder kaggle_jobs/<job>/ holds your Kaggle user name, so it is git-ignored.
-- `output` only downloads logs and small text files; models stay on Kaggle.
+- `output` only downloads logs and small text files; `--models` adds the ONNX models a job
+  trained (our own weights, never data or features).
 - `submit` refuses to run without --yes: submitting is a decision for a human.
 """
 
@@ -39,6 +40,7 @@ JOBS_ROOT = REPO_ROOT / "kaggle_jobs"
 PAYLOAD_PATHS = ["src", "configs", "pyproject.toml"]
 COMPETITION = "birdclef-2026"
 SMALL_FILES = r".*\.(log|txt|json|csv)$"
+MODEL_FILES = r".*\.(log|txt|json|csv|onnx)$"
 CLI = ["python", "-m", "birdclef.cli"]  # as run on Kaggle
 
 
@@ -516,7 +518,7 @@ def status(job_name: str) -> str:
     return (m.group(1) if m else out).upper()
 
 
-def output(job_name: str) -> Path:
+def output(job_name: str, *, models: bool = False) -> Path:
     out_dir = JOBS_ROOT / job_name / "output"
     out_dir.mkdir(parents=True, exist_ok=True)
     kaggle(
@@ -528,7 +530,7 @@ def output(job_name: str) -> Path:
         "-o",
         "-q",
         "--file-pattern",
-        SMALL_FILES,
+        MODEL_FILES if models else SMALL_FILES,
         "--page-size",
         "200",
     )
@@ -599,6 +601,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("job", nargs="?")
     p.add_argument("--yes", action="store_true", help="confirm a submission (human decision)")
     p.add_argument("-m", "--message", default="", help="submission message")
+    p.add_argument("--models", action="store_true", help="output: also download .onnx models")
     a = p.parse_args(argv)
     if a.action == "list":
         for name, job in JOBS.items():
@@ -620,7 +623,7 @@ def main(argv: list[str] | None = None) -> int:
     elif a.action == "status":
         print(status(a.job))
     elif a.action == "output":
-        output(a.job)
+        output(a.job, models=a.models)
     elif a.action == "submit":
         submit(a.job, yes=a.yes, message=a.message or f"{a.job} (late submission)")
     return 0

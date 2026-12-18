@@ -148,12 +148,58 @@ class PerchV2:
         return out
 
 
-FEATURES = {"melstats": MelStats, "perch": PerchV2}
+class DistilledCNN:
+    """The CNN distilled from Perch v2 (birdclef.cnn): pooled features, then its own logits.
+
+    Output columns: [0, embedding_dim) the backbone's pooled features; then one logit per
+    species in submission order (all species, trained on train_audio labels and Perch's soft
+    labels of the soundscapes). Input: 5 s at 32 kHz, as is. Runs cnn.onnx with ONNX Runtime.
+    """
+
+    in_main_process = True
+
+    def __init__(
+        self,
+        sample_rate: int,
+        *,
+        model_dir: str | Path,
+        embedding_dim: int = 1280,
+        batch_size: int = 32,
+        threads: int = 0,
+    ) -> None:
+        if sample_rate != 32000:
+            raise ValueError("the CNN expects 32 kHz audio")
+        import onnxruntime as ort  # optional dependency
+
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = threads
+        self._session = ort.InferenceSession(
+            str(Path(model_dir) / "cnn.onnx"), opts, providers=["CPUExecutionProvider"]
+        )
+        self.embedding_dim, self.batch_size = embedding_dim, batch_size
+
+    def __call__(self, segments: np.ndarray) -> np.ndarray:
+        segments = np.asarray(segments, dtype=np.float32)
+        parts = []
+        for i in range(0, len(segments), self.batch_size):
+            emb, logits = self._session.run(
+                ["embedding", "logits"], {"inputs": segments[i : i + self.batch_size]}
+            )
+            if emb.shape[1] != self.embedding_dim:
+                raise ValueError(
+                    f"cnn.onnx gives {emb.shape[1]} features, config says {self.embedding_dim}"
+                )
+            parts.append(np.concatenate([emb, logits], axis=1))
+        return np.concatenate(parts).astype(np.float32)
+
+
+FEATURES = {"melstats": MelStats, "perch": PerchV2, "cnn": DistilledCNN}
 
 # Settings passed from the features config to each extractor (the rest are for the caller).
 _PARAMS = {
     "melstats": {"n_fft", "hop_length", "n_mels", "fmin", "fmax"},
     "perch": {"batch_size", "threads"},
+    "cnn": {"embedding_dim", "batch_size", "threads"},
 }
 
 
@@ -170,6 +216,8 @@ def extractor_dim(features_cfg: dict[str, Any], n_species: int) -> int:
     """Output width without loading a model."""
     if features_cfg["name"] == "perch":
         return PerchV2.embedding_dim + n_species
+    if features_cfg["name"] == "cnn":
+        return int(features_cfg.get("embedding_dim", 1280)) + n_species
     return 3 * int(features_cfg.get("n_mels", 64))
 
 

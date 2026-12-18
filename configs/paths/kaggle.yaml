@@ -7,3 +7,5 @@ paths:
   output_root: /kaggle/working/outputs
   # Attach a dataset holding perch_v2.onnx and labels.csv; the folder is found under this path.
   perch_model_dir: /kaggle/input
+  # Attach a dataset holding cnn.onnx; the folder is found under this path.
+  cnn_model_dir: /kaggle/input

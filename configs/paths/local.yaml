@@ -7,3 +7,5 @@ paths:
   # (revision da88bf8c) and labels.csv from the assets of the Kaggle model
   # google/bird-vocalization-classifier (TensorFlow2, perch_v2_cpu). See README.
   perch_model_dir: data/models/perch_v2_onnx
+  # The Perch-distilled CNN (cnn.onnx) trained by the train-cnn Kaggle job (see README).
+  cnn_model_dir: data/models/cnn

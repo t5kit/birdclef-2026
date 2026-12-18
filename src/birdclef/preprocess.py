@@ -35,6 +35,8 @@ CHUNK = 256  # files per round trip to the workers (bounds memory for raw audio)
 
 def extractor_context(cfg: Config) -> dict:
     """Settings an extractor needs that depend on where it runs."""
+    if cfg["features"]["name"] == "cnn":
+        return {"model_dir": cfg.cnn_model_dir}
     if cfg["features"]["name"] != "perch":
         return {}
     tax = pd.read_csv(cfg.data_path("taxonomy_csv"))

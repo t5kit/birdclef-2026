@@ -10,6 +10,7 @@ Config files are looked up in: the given path -> configs bundled in the wheel ->
   BIRDCLEF_PROCESSED_ROOT  overrides paths.processed_root
   BIRDCLEF_OUTPUT_ROOT     overrides paths.output_root
   BIRDCLEF_PERCH_MODEL_DIR overrides paths.perch_model_dir
+  BIRDCLEF_CNN_MODEL_DIR   overrides paths.cnn_model_dir
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ ENV_OVERRIDES = {
     "BIRDCLEF_PROCESSED_ROOT": "processed_root",
     "BIRDCLEF_OUTPUT_ROOT": "output_root",
     "BIRDCLEF_PERCH_MODEL_DIR": "perch_model_dir",
+    "BIRDCLEF_CNN_MODEL_DIR": "cnn_model_dir",
 }
 
 
@@ -160,6 +162,17 @@ class Config:
         hits = [h for h in hits if (h / "labels.csv").exists()]
         if not hits:
             raise FileNotFoundError(f"no perch_v2.onnx under {root}; see configs/paths/local.yaml")
+        return hits[0]
+
+    @property
+    def cnn_model_dir(self) -> Path:
+        """Folder with cnn.onnx (the Perch-distilled CNN): the configured one, or one under it."""
+        root = Path(self.raw["paths"].get("cnn_model_dir", "data/models/cnn"))
+        if (root / "cnn.onnx").exists():
+            return root
+        hits = sorted(p.parent for p in find_files(root, "cnn.onnx"))
+        if not hits:
+            raise FileNotFoundError(f"no cnn.onnx under {root}; see configs/paths/local.yaml")
         return hits[0]
 
     def data_path(self, key: str) -> Path:
