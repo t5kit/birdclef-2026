@@ -283,6 +283,25 @@ logit blend and post-processing as exp004. Scores are pooled / trainable.
   pursued. Public 0.93+ notebooks likely gain from modelling the 12 windows of a file
   together and from soundscape-heavy training, not from a deeper per-window head.
 
+## Tried and dropped: whole-file model distilled from exp004 (2026-12-18)
+
+Scratch prototype: a small network over the 12 windows of a file (input projection, two
+residual 1D convolutions, plus file-level max pooling) on the Perch features of all 10,658
+train_soundscapes (new `preprocess --soundscapes` cache). Targets: soft labels from an exp004
+teacher refit per fold without that fold (so no validation labels leak through the teacher),
+true labels for the other folds' labeled files, and optionally train_audio crops.
+
+| variant (best Perch blend + post-processing)      | site trainable | species trainable |
+|---------------------------------------------------|----------------|-------------------|
+| exp004                                            | 0.875          | 0.918             |
+| student, with train_audio, labeled weight 10      | 0.870          | 0.898             |
+| student, no train_audio, labeled weight 30        | 0.873          | 0.884             |
+| 0.5 exp004 + 0.5 student (either)                 | 0.877          | 0.919             |
+
+- The student does not beat its teacher, and mixing adds about 0.001 (noise level). With the
+  same Perch features, a student of exp004 has little new information. Dropped; the CNN path
+  (different input) is more promising as a second model.
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests
