@@ -133,6 +133,11 @@ def main() -> None:
     ap.add_argument("--batch", type=int, default=128)
     ap.add_argument("--limit", type=int, help="first N files of each source (quick checks)")
     ap.add_argument(
+        "--sources",
+        default="soundscapes,train_audio",
+        help="which targets to make (comma-separated)",
+    )
+    ap.add_argument(
         "--hours",
         type=float,
         default=float("inf"),
