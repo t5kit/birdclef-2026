@@ -302,6 +302,24 @@ true labels for the other folds' labeled files, and optionally train_audio crops
   same Perch features, a student of exp004 has little new information. Dropped; the CNN path
   (different input) is more promising as a second model.
 
+## Tried and dropped: half-shifted windows at prediction time (TTA) (2026-12-18)
+
+Scratch screening: Perch on windows shifted by 2.5 s (centred on segment boundaries) for the
+66 labeled soundscape files, scored with the exp004 fold models (refit per fold, same as CV;
+with no shift it reproduces exp004 exactly). Each window's logit became
+(1 - a) * own + a * mean (or max) of the two overlapping shifted windows, then post-processing.
+
+| variant                         | site trainable | species trainable |
+|---------------------------------|----------------|-------------------|
+| exp004 (a = 0)                  | 0.875          | 0.918             |
+| mean, a = 0.2 / 0.33 / 0.5      | 0.875 / 0.874 / 0.872 | 0.919 / 0.919 / 0.918 |
+| max, a = 0.2                    | 0.876          | 0.919             |
+| mean a = 0.33 with smoothing off | 0.875         | 0.918             |
+
+- Changes stay within +-0.001 (noise), and the larger mixes hurt the site folds. The
+  neighbour smoothing in post-processing already carries most of what the shifted windows add.
+  Not worth nearly doubling Perch time at inference (~34 -> ~65 min for 600 files). Dropped.
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests
