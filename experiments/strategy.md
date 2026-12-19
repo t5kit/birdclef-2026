@@ -118,6 +118,7 @@ library versions match the scoring notebook.
 | 2026-12-17 | exp002 | `submit-exp002` v1       | 3a9a258 | 0.89814 | 0.90323 | 0.889             |
 | 2026-12-18 | exp003 | `submit-exp003` v1       | cf7f035 | 0.91216 | 0.92246 | 0.904             |
 | 2026-12-18 | exp004 | `submit-exp004` v1       | 55cccbc | 0.92031 | 0.92273 | 0.918             |
+| 2026-12-19 | exp006 | `submit-exp006` v1       | 916e409 | 0.92696 | 0.92483 | 0.947             |
 
 - exp000 scores between the site-fold and species-fold pooled CV (0.478 / 0.662), closer to
   the species folds. One point only: correlation is not known yet.
@@ -135,6 +136,9 @@ library versions match the scoring notebook.
   time the LB gain fell short of the CV gain, in line with the mixed per-fold results: the
   soundscape weight is tuned on the same few labeled files that CV validates on. Keep it
   (no loss), but do not read more into the CV gain.
+- exp006 (site / hour priors, plus the portable-sigmoid fix): public +0.007, private +0.002.
+  The species-fold CV gain (+0.028) was mostly optimism, as suspected (one site dominates the
+  labeled files); the hour prior, which the site folds can test, predicted +0.004. Keep it.
 - Gap to the top (about 0.96 private): public Perch-embedding notebooks reached about
   0.93-0.95, so the head, the Perch logits and post-processing still have room.
 
@@ -373,6 +377,25 @@ Trainable species, site / species folds, at the best w of each head:
 - Keep exp004 as it is. The head is not where the gap to the top is.
 - Note for later runs: this sweep ran 12 workers of about 4.5 GB each and made the machine
   unusable. Use at most half the cores, float32 inputs and `nice`, or a Kaggle CPU notebook.
+
+## exp006: site and hour priors (2026-12-19)
+
+Priors from the labeled soundscapes (`src/birdclef/priors.py`): per site and per hour, the
+share of labeled windows with each species, shrunk to the overall share (shrink 20), added in
+logit space after post-processing: 0.25 * hour prior + 0.5 * site prior. Site and hour come
+from the file name, which test files share. In CV the tables come from the training folds.
+
+Screening on exp004 OOF (trainable species): hour prior alone 0.879 site / 0.927 species;
+site prior alone 0.875 (the site folds cannot see it) / 0.946; both 0.879 / 0.947. Priors from
+the exp004 fold teachers on the unlabeled soundscapes (all 23 sites) helped far less (+0.002).
+
+- Logged as suspicious first: 40 of 66 labeled files come from one site (S22) and 18 of 66
+  share site and day with a training-fold file. The leaderboard settled it: private +0.002,
+  public +0.007. Real, but about a tenth of the species-fold gain.
+- Found on the way: PortableLogReg clipped decision values at +-50 before the logit blend
+  (scikit-learn does not), moving ~3% of entries by up to 0.2 against the CV model. Fixed in
+  916e409; exp001-exp004 were submitted with the clip, so part of exp006's LB change may be
+  the fix.
 
 ## Status
 
