@@ -17,9 +17,10 @@ import pandas as pd
 from birdclef.config import Config
 from birdclef.dataio.audio import read_audio, split_segments
 from birdclef.features import build_extractor, runs_in_main_process
-from birdclef.models.melstats_logreg import PortableLogReg
+from birdclef.models.melstats_logreg import PortableLogReg, _logit, _sigmoid
 from birdclef.postprocess import postprocess_file
 from birdclef.preprocess import _WORKER, extractor_context, map_files
+from birdclef.priors import prior_delta
 
 
 def _featurize(path: str) -> np.ndarray:
@@ -36,7 +37,9 @@ def load_model(path: Path) -> dict:
     with np.load(path, allow_pickle=False) as data:
         meta = json.loads(str(data["meta"]))
         arrays = {k: data[k] for k in data.files if k != "meta"}
-    return {**meta, "model": PortableLogReg(arrays)}
+    tables = {k: v for k, v in arrays.items() if k.startswith("prior_")}
+    model = PortableLogReg({k: v for k, v in arrays.items() if not k.startswith("prior_")})
+    return {**meta, "model": model, "prior_tables": tables}
 
 
 def run_predict(
@@ -72,7 +75,13 @@ def run_predict(
             rows += [f"{stem}_{e}" for e in ends]
             probs = bundle["model"].predict_proba(feats)
             pp = bundle.get("postprocess")
-            preds.append(postprocess_file(probs, ends, segment_sec=seg, **pp) if pp else probs)
+            if pp:
+                probs = postprocess_file(probs, ends, segment_sec=seg, **pp)
+            pri = bundle.get("priors")
+            if pri:
+                z = _logit(probs) + prior_delta(stem, bundle["prior_tables"], pri)
+                probs = _sigmoid(z).astype(np.float32)
+            preds.append(probs)
     probs = np.concatenate(preds) if preds else np.zeros((0, len(species)), dtype=np.float32)
 
     sub = pd.DataFrame(probs, columns=species)

@@ -22,6 +22,7 @@ from birdclef.evaluation import macro_auc_skip_empty
 from birdclef.models import build_model
 from birdclef.postprocess import postprocess
 from birdclef.preprocess import feature_cache_path
+from birdclef.priors import apply_priors, fit_priors
 from birdclef.tracking import log_result
 
 
@@ -84,6 +85,10 @@ def cross_validate(cfg: Config, d: dict[str, np.ndarray], fold_of: np.ndarray, t
             cfg.get("postprocess"),
             cfg["audio"]["segment_sec"],
         )
+        pri = cfg.get("priors")
+        if pri:  # tables from the training folds' labeled windows only
+            tables = fit_priors(d["scape_file"][tr], d["Y_scape"][tr], float(pri["shrink"]))
+            oof[va] = apply_priors(oof[va], d["scape_file"][va], tables, pri)
         score = macro_auc_skip_empty(d["Y_scape"][va], oof[va])
         fold_scores.append(score)
         print(f"[train] {tag} fold {k}: {score:.4f} ({va.sum()} segments)")
@@ -124,18 +129,25 @@ def fit_final(cfg: Config, d: dict[str, np.ndarray] | None = None) -> Path:
         "features": cfg["features"],
         "audio": cfg["audio"],
         "postprocess": cfg.get("postprocess") or {},
+        "priors": cfg.get("priors") or {},
+        "prior_tables": (
+            fit_priors(d["scape_file"], d["Y_scape"], float(cfg["priors"]["shrink"]))
+            if cfg.get("priors")
+            else {}
+        ),
     }
     joblib.dump(bundle, out)
     print(f"[train] model -> {out}")
     if hasattr(final, "to_arrays"):
-        portable = save_portable(out.with_suffix(".npz"), final.to_arrays(), bundle)
+        arrays = {**final.to_arrays(), **bundle["prior_tables"]}
+        portable = save_portable(out.with_suffix(".npz"), arrays, bundle)
         print(f"[train] portable model (numpy only) -> {portable}")
     return out
 
 
 def save_portable(path: Path, arrays: dict[str, np.ndarray], bundle: dict) -> Path:
     """Model as plain arrays + JSON metadata: loads with any numpy, no pickle."""
-    meta = {k: bundle[k] for k in ("species", "features", "audio", "postprocess")}
+    meta = {k: bundle[k] for k in ("species", "features", "audio", "postprocess", "priors")}
     np.savez(path, meta=np.array(json.dumps(meta)), **arrays)
     return path
 
@@ -169,7 +181,9 @@ def run_cv(cfg: Config, *, log: bool = True) -> float | None:
             fold_scores=scores["site"]["fold_scores"],
             scores=scores,
             config={
-                k: cfg.get(k) for k in ("features", "model", "train", "postprocess") if cfg.get(k)
+                k: cfg.get(k)
+                for k in ("features", "model", "train", "postprocess", "priors")
+                if cfg.get(k)
             },
             runtime_sec=round(time.time() - t0, 1),
         )

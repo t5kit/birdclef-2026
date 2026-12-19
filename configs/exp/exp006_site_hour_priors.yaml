@@ -1,0 +1,40 @@
+# exp004 with one change: site and hour priors from the labeled soundscapes, added in logit
+# space after post-processing (see src/birdclef/priors.py). Site / time come from the file
+# name, which test soundscapes share.
+# Screened with exp004 OOF (priors from the training folds only), trainable species:
+#   hour 0.25 + site 0.5, shrink 20: site folds 0.875 -> 0.879, species folds 0.918 -> 0.947.
+# The site folds hold out whole sites, so they can only see the hour prior; the species-fold
+# gain (mostly the site prior) is optimistic: 40 of the 66 labeled files are from one site,
+# and 18 of 66 share site and day with a training-fold file. Logged as suspicious until the
+# leaderboard confirms it.
+experiment:
+  name: exp006_site_hour_priors
+  description: exp004 + site / hour priors from labeled soundscapes (logit space)
+
+features:
+  name: perch
+  batch_size: 32
+  max_crops_per_file: 3
+  use_secondary_labels: true
+
+model:
+  type: logreg
+  params:
+    C: 0.5
+    max_iter: 500
+    n_jobs: 6        # half the cores: leave the machine usable
+    columns: [0, 1536]
+    logit_columns: [1536, 1770]
+    logit_weight: 8.0
+
+train:
+  scape_weight: 10.0
+
+postprocess:
+  smooth: 0.2
+  file_max: 0.5
+
+priors:
+  hour: 0.25
+  site: 0.5
+  shrink: 20.0

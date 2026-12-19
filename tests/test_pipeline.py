@@ -196,3 +196,23 @@ def test_row_weights():
     assert row_weights(Cfg(), 3, 2) is None
     w = row_weights(Cfg(train={"scape_weight": 10}), 3, 2)
     assert w.tolist() == [1, 1, 1, 10, 10]
+
+
+def test_priors_parse_fit_apply():
+    from birdclef.priors import apply_priors, fit_priors, prior_delta, site_hour
+
+    assert site_hour("BC2026_Train_0001_S05_20250227_010002.ogg") == ("S05", 1)
+    assert site_hour("BC2026_Test_0001_S05_20250227_230002") == ("S05", 23)
+    assert site_hour("soundscape_1.ogg") is None
+    files = np.array(["a_S01_20250101_010000.ogg"] * 4 + ["b_S02_20250101_010000.ogg"] * 4)
+    Y = np.zeros((8, 2))
+    Y[:4, 0] = 1  # species 0 only at S01
+    t = fit_priors(files, Y, shrink=1.0)
+    cfg = {"site": 1.0, "hour": 0.0}
+    assert prior_delta("x_S01_20250101_010000", t, cfg)[0] > 0
+    assert prior_delta("x_S02_20250101_010000", t, cfg)[0] < 0
+    assert not prior_delta("x_S99_20250101_010000", t, cfg).any()  # unseen site: no shift
+    assert not prior_delta("no_site.ogg", t, cfg).any()
+    p = np.full((8, 2), 0.5, dtype=np.float32)
+    out = apply_priors(p, files, t, cfg)
+    assert (out[:4, 0] > 0.5).all() and (out[4:, 0] < 0.5).all()
