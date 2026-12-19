@@ -135,7 +135,10 @@ class PortableLogReg:
         lo, hi = (int(c) for c in a["columns"])
         Xs = (np.asarray(X, dtype=np.float64)[:, lo:hi] - a["mean"]) / a["scale"]
         z = Xs @ a["W"].T + a["b"]
-        out = _sigmoid(z)
+        # Exact sigmoid, as scikit-learn's predict_proba (no +-50 clip): the logit blend below
+        # reads these probabilities back, so a clip here would change rankings.
+        with np.errstate(over="ignore"):
+            out = 1.0 / (1.0 + np.exp(-z))
         out[:, ~a["fitted"]] = a["prior"][~a["fitted"]]
         if "logit_columns" in a:
             # Same steps as MelStatsLogReg: float32 probabilities, back to logits, blend.
