@@ -350,6 +350,30 @@ much weaker classifier (top-1 agreement with Perch 48%).
   yet (the audio loader alone does not grow).
 - GPU used in total for this path: about 7.9 h (including about 6 h lost to the failures above).
 
+## Tried and dropped: other linear heads and the regularization strength (2026-12-19)
+
+Scratch screening with a fast CV that fits only the 75 species the CV scores (it reproduces
+exp004 exactly at C = 0.5, w = 8): same Perch embeddings, soundscape rows x10, Perch logit
+blend (weight w swept, since each head has its own logit scale), post-processing.
+Trainable species, site / species folds, at the best w of each head:
+
+| head                                   | best w | site  | species |
+|----------------------------------------|--------|-------|---------|
+| logistic regression, C = 0.5 (exp004)  | 8      | 0.875 | 0.918   |
+| logistic regression, C = 0.05          | 4      | 0.869 | 0.918   |
+| logistic regression, C = 0.1           | 8      | 0.879 | 0.919   |
+| logistic regression, C = 0.2           | 8      | 0.875 | 0.921   |
+| logistic regression, C = 1             | 8      | 0.877 | 0.920   |
+| logistic regression, C = 2             | 16     | 0.879 | 0.917   |
+| ridge regression, alpha 100-10000      | 8-16   | 0.838 | 0.899   |
+
+- C changes the scores by at most +-0.003 (noise level). Ridge regression is clearly worse
+  (no class balancing in one multi-output fit, and squared loss). L1 (liblinear) was too slow
+  on 96k x 1536 and was stopped; with Perch's spread-out embedding it is not expected to help.
+- Keep exp004 as it is. The head is not where the gap to the top is.
+- Note for later runs: this sweep ran 12 workers of about 4.5 GB each and made the machine
+  unusable. Use at most half the cores, float32 inputs and `nice`, or a Kaggle CPU notebook.
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests
