@@ -7,6 +7,11 @@ identify which species (birds, amphibians, mammals, reptiles, insects) are calli
 
 Each step is one command, every experiment is a YAML file, and every run is logged.
 
+**Best result: `exp006`**, public LB 0.92696 / private LB 0.92483 (late submission). It uses
+Perch v2 embeddings and logits, one logistic regression per species, temporal smoothing and
+site / hour-of-day priors. Training runs on a laptop CPU; inference is a CPU-only Kaggle
+notebook (about 47 minutes for 600 files). See [Reproduce the best submission](#reproduce-the-best-submission-exp006).
+
 > This repository was created in connection with participation in the Kaggle competition
 > BirdCLEF+ 2026. It is not affiliated with or endorsed by the organizers.
 
@@ -64,12 +69,17 @@ src/birdclef/
   models/              model registry (`model.type`)
   preprocess.py        audio -> feature cache
   train.py             cross-validation and final fit
+  postprocess.py       temporal smoothing and file-level max
+  priors.py            site / hour-of-day priors from soundscape file names
   predict.py           soundscapes -> submission.csv (CPU only)
+  pseudo.py            pseudo-label screening (tried, not used)
+  cnn/                 Perch-distilled CNN on GPU (tried, not used)
   evaluation/          metric and CV split (frozen)
 experiments/
   results.jsonl        one line per run
   strategy.md          plan, decisions, what worked and what did not
 notebooks/README.md    how the offline Kaggle submission notebook is built
+scripts/kaggle_job.py  run the package as private Kaggle notebooks; submit
 tests/                 synthetic data + end-to-end tests
 ```
 
@@ -99,6 +109,75 @@ cp /tmp/perch/assets/labels.csv data/models/perch_v2_onnx/
 The feature cache holds the 1536-d embedding and Perch's logits for the target species it
 knows (204 of 234). Computing it for all training audio takes about 80 minutes on a 12-core
 laptop CPU.
+
+## Results
+
+Two cross-validation yardsticks on the labeled soundscapes (`train_audio` is always in
+training): **site folds** hold out whole recording sites, **species folds** are stratified by
+species. Scores are ROC-AUC over the species that have training data in each fold
+("trainable"); see `experiments/strategy.md` for the exact definitions.
+
+| exp | change (one per experiment) | site CV | species CV | public LB | private LB |
+|---|---|---|---|---|---|
+| exp000 | log-mel statistics + logistic regression | 0.478 | 0.740 | 0.715 | 0.705 |
+| exp001 | Perch v2 embeddings + logistic regression | 0.604 | 0.854 | 0.841 | 0.836 |
+| exp002 | + Perch's own logits blended in (weight 8) | 0.648 | 0.889 | 0.898 | 0.903 |
+| exp003 | + temporal smoothing and file-level max | 0.658 | 0.904 | 0.912 | 0.922 |
+| exp004 | + labeled soundscape windows weighted 10x | 0.675 | 0.918 | 0.920 | 0.923 |
+| exp006 | + site / hour-of-day priors | 0.678 | 0.947 | **0.927** | **0.925** |
+
+The site CV column is pooled over all species; the species CV column is trainable species.
+
+Tried and dropped (details and numbers in `experiments/strategy.md`): an MLP head, other
+linear heads (ridge, regularization sweep), a whole-file model, half-shifted windows at
+prediction time, a CNN distilled from Perch on a Kaggle GPU (exp005), and pseudo-labels on the
+unlabeled soundscapes.
+
+## Reproduce the best submission (exp006)
+
+You need: the competition joined and its rules accepted, the Kaggle API set up, and
+[uv](https://docs.astral.sh/uv/). Everything below runs on CPU.
+
+1. Install and get the data and Perch v2 (see [Perch v2 features](#perch-v2-features-exp001-and-later)):
+
+   ```bash
+   uv sync --extra perch
+   uv run birdclef download --all
+   uv run birdclef split            # once; the folds are then frozen
+   ```
+
+2. Compute the Perch feature cache (about 80 minutes on a 12-core laptop), then run CV and
+   fit the final model (`outputs/exp006_site_hour_priors/model.npz`):
+
+   ```bash
+   uv run birdclef preprocess --exp exp006 --n-jobs 6
+   uv run birdclef train --exp exp006
+   ```
+
+3. Create two private Kaggle datasets once (the submission notebook has no internet):
+   - `birdclef-perch-v2-onnx`: `perch_v2.onnx` and `labels.csv` from step 1.
+   - `birdclef-wheels`: onnxruntime and its dependencies for Kaggle's Python (3.13, Linux):
+
+     ```bash
+     pip download onnxruntime==1.32.0 --only-binary=:all: --python-version 3.13 \
+       --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 -d wheels/
+     ```
+
+   Create each with `kaggle datasets init -p <folder>`, set the slug above in
+   `dataset-metadata.json`, then `kaggle datasets create -p <folder>` (private by default).
+
+4. Upload the model and build the submission notebook. Its first run, while the notebook is
+   not being scored, times 20 files and extrapolates to 600:
+
+   ```bash
+   uv run python scripts/kaggle_job.py upload-model exp006
+   uv run python scripts/kaggle_job.py push submit-exp006
+   uv run python scripts/kaggle_job.py status submit-exp006    # wait for COMPLETE
+   uv run python scripts/kaggle_job.py output submit-exp006    # check job.log
+   uv run python scripts/kaggle_job.py submit submit-exp006 --yes
+   ```
+
+More on the notebooks in `notebooks/README.md`.
 
 ## License
 

@@ -431,6 +431,11 @@ information and reinforce its mistakes.
 - [x] exp003 late submission: public 0.912, private 0.922
 - [x] exp004 soundscape weight 10x (local, CPU): site CV 0.675, species-fold trainable 0.918
 - [x] exp004 late submission: public 0.920, private 0.923 (private flat vs exp003)
+- [x] exp005 CNN distilled from Perch (Kaggle GPU): dropped, weaker than exp004
+- [x] exp006 site / hour priors (local, CPU): site CV 0.678, species-fold trainable 0.947
+- [x] exp006 late submission: public 0.927, private 0.925 (best)
+- [x] Pseudo-labels screened on a Kaggle CPU notebook: dropped
+- [x] README: results table and step-by-step reproduction of exp006
 
 ## Ideas backlog
 
