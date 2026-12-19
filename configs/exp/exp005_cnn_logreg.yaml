@@ -1,0 +1,28 @@
+# The second model for an ensemble: features from the CNN distilled from Perch v2 on a GPU
+# (birdclef.cnn; Kaggle job train-cnn), with the same per-species logistic regression.
+# Columns: [0, 1280) the CNN's pooled features, [1280, 1514) its own species logits.
+experiment:
+  name: exp005_cnn_logreg
+  description: Perch-distilled CNN features + per-species logistic regression
+
+features:
+  name: cnn
+  embedding_dim: 1280
+  batch_size: 32
+  max_crops_per_file: 3  # same crops as exp001-exp004
+  use_secondary_labels: true
+
+model:
+  type: logreg
+  params:
+    C: 0.5
+    max_iter: 500
+    n_jobs: -1
+    columns: [0, 1280]
+
+train:
+  scape_weight: 10.0
+
+postprocess:
+  smooth: 0.2
+  file_max: 0.5

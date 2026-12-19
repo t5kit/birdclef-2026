@@ -320,6 +320,36 @@ with no shift it reproduces exp004 exactly). Each window's logit became
   neighbour smoothing in post-processing already carries most of what the shifted windows add.
   Not worth nearly doubling Perch time at inference (~34 -> ~65 min for 600 files). Dropped.
 
+## Tried and dropped: CNN distilled from Perch (exp005) (2026-12-19)
+
+Kaggle GPU (2x T4): Perch v2 targets for all 127,896 train_soundscapes windows (~25 min),
+then EfficientNet-B0 on a float32 log-mel front end (`birdclef.cnn`): heads for Perch's
+embedding (cosine), Perch's logits (distillation) and species (train_audio labels with random
+crops; Perch's soft labels on soundscapes). Exported to ONNX (cnn.onnx, 21 MB, ~14 ms per
+window on a local CPU) and used as a feature extractor (`features: name: cnn`).
+
+The run trained 4.9 epochs (1.2 h): host memory fell ~3.5 GB per epoch and the memory guard
+stopped it before the clock schedule had annealed the learning rate. Held-out cosine loss to
+Perch's embedding went 0.082 -> 0.052. On the labeled soundscapes the CNN's logits correlate
+with Perch's (median per-window 0.955), so the export and features are sound; it is just a
+much weaker classifier (top-1 agreement with Perch 48%).
+
+| model (post-processed, trainable species)        | site  | species |
+|--------------------------------------------------|-------|---------|
+| exp004                                           | 0.875 | 0.918   |
+| CNN logits alone                                 | 0.708 | 0.638   |
+| logreg on CNN features (+ CNN logit blend w=2/8) | 0.580 (0.612 / 0.652) | 0.799 (0.796 / 0.748) |
+| best mix: 0.8 exp004 + 0.2 CNN model             | 0.832 | 0.911   |
+
+- Every mix with exp004 lowers both yardsticks. The gap is far too large for an ensemble to
+  help, and a full 3.5 h run would not close it. Dropped; exp004 stays the final model.
+- Lessons, now in the job code: keep TF input shapes fixed (an XLA compile per new batch
+  shape made the first target run time out), stream job logs, bound decoded audio in flight,
+  keep the STFT in float32 under float16 autocast (power above 65504 -> inf -> NaN), and
+  stop on non-finite loss within 20 steps. The host-memory growth in training is not found
+  yet (the audio loader alone does not grow).
+- GPU used in total for this path: about 7.9 h (including about 6 h lost to the failures above).
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests
