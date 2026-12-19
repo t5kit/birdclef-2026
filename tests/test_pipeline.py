@@ -216,3 +216,57 @@ def test_priors_parse_fit_apply():
     p = np.full((8, 2), 0.5, dtype=np.float32)
     out = apply_priors(p, files, t, cfg)
     assert (out[:4, 0] > 0.5).all() and (out[4:, 0] < 0.5).all()
+
+
+def test_pseudo_rows_and_screen(tmp_path):
+    from types import SimpleNamespace
+
+    import pandas as pd
+
+    from birdclef.pseudo import _screen, pseudo_rows
+
+    rng = np.random.default_rng(0)
+    n_sp, dim = 3, 1536 + 3
+    X = rng.normal(size=(4, 12, dim)).astype(np.float16)
+    P = rng.random((4, 12, n_sp)).astype(np.float16)
+    Xp, Yp, Wp = pseudo_rows(X, np.array([12, 12, 5, 0]), P, 20, weight=2.0)
+    assert Xp.shape == (20, dim) and Yp.shape == (20, n_sp) and (Wp <= 2.0).all()
+    assert len(pseudo_rows(X, np.array([1, 1, 1, 0]), P, 20, weight=1.0)[0]) == 3
+
+    # A tiny end-to-end screen: 10 labeled files (2 per fold) + 6 unlabeled files.
+    lab = [f"L{i}_S01_20250101_010000.ogg" for i in range(10)]
+    scape_file = np.repeat(lab, 4)
+    Ya = (rng.random((60, n_sp)) < 0.3).astype(np.float32)
+    Ys = (rng.random((40, n_sp)) < 0.3).astype(np.float32)
+    np.savez(
+        tmp_path / "features_perch_x.npz",
+        X_audio=rng.normal(size=(60, dim)).astype(np.float32),
+        Y_audio=Ya,
+        X_scape=rng.normal(size=(40, dim)).astype(np.float32),
+        Y_scape=Ys,
+        scape_file=scape_file,
+        scape_end=np.tile(np.arange(5.0, 25.0, 5.0), 10).astype(np.float32),
+        species=np.array(["a", "b", "c"]),
+        audio_file=np.array(["x.ogg"] * 60),
+    )
+    files = np.array(lab + [f"U{i}_S01_20250101_010000.ogg" for i in range(6)])
+    np.savez(
+        tmp_path / "features_perch_x_soundscapes.npz",
+        X=rng.normal(size=(16, 12, dim)).astype(np.float16),
+        n_valid=np.full(16, 12, np.int16),
+        files=files,
+    )
+    folds = pd.DataFrame({"filename": lab, "fold": np.repeat(np.arange(5), 2)})
+    folds.to_csv(tmp_path / "folds.csv", index=False)
+    folds.to_csv(tmp_path / "folds_species.csv", index=False)
+    for scheme in ("site", "species"):
+        for k in range(5):
+            np.save(tmp_path / f"teacher_{scheme}_{k}.npy", rng.random((6, 12, n_sp)))
+    out = tmp_path / "out"
+    out.mkdir()
+    args = SimpleNamespace(
+        data=str(tmp_path), out=str(out), windows=30, weights="1", jobs=1, hours=1.0
+    )
+    _screen(args)
+    res = __import__("json").loads((out / "pseudo_results.json").read_text())
+    assert [r["scheme"] for r in res] == ["site", "species"]

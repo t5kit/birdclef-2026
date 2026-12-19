@@ -9,6 +9,7 @@ goes there instead of the data coming here.
   uv run python scripts/kaggle_job.py output train-exp000   # download the small files only
   uv run python scripts/kaggle_job.py submit submit-exp000 --yes   # submit the last pushed version
   uv run python scripts/kaggle_job.py upload-model exp001   # outputs/<exp>/model.npz -> private dataset
+  uv run python scripts/kaggle_job.py upload-cache <files>  # derived data for CPU jobs -> private dataset
 
 How it works:
 - src/, configs/ and pyproject.toml are packed into a tar.gz that is embedded in run.py.
@@ -27,6 +28,7 @@ import argparse
 import base64
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -85,6 +87,9 @@ PERCH_ONNX_DATASET = "birdclef-perch-v2-onnx"  # perch_v2.onnx + labels.csv, see
 # Wheels for packages missing from Kaggle's image (no internet when submitting):
 # onnxruntime 1.32.0 and its dependencies for python 3.13, linux x86_64, from PyPI.
 WHEELS_DATASET = "birdclef-wheels"
+# Derived data for CPU jobs on Kaggle (private; `upload-cache`): the Perch feature caches,
+# the fold files and the exp004 fold teachers' predictions on the unlabeled soundscapes.
+CACHE_DATASET = "birdclef-perch-cache"
 
 # Perch features via ONNX Runtime on Kaggle's CPUs: real soundscapes, through the package.
 PROBE_ONNX = r"""
@@ -282,6 +287,27 @@ JOBS: dict[str, Job] = {
         commands=[
             ["python", "-m", "pip", "install", "-q", "onnx"],
             ["python", "-m", "birdclef.cnn.train_cnn", "--hours", "3.5"],
+        ],
+    ),
+    "screen-pseudo": Job(
+        description="Screen pseudo-labeled soundscape rows for the Perch logreg (CPU only)",
+        datasets=[CACHE_DATASET],
+        # Kaggle's maximum as the ceiling; --hours bounds the run and saves partial results.
+        timeout_sec=12 * 3600,
+        commands=[
+            [
+                "python",
+                "-m",
+                "birdclef.pseudo",
+                "--windows",
+                "30000",
+                "--weights",
+                "1,3",
+                "--jobs",
+                "4",
+                "--hours",
+                "10",
+            ]
         ],
     ),
     "probe-gpu": Job(
@@ -596,13 +622,55 @@ def upload_model(exp: str, name: str) -> None:
     print(mask(out))
 
 
+def upload_cache(paths: list[Path]) -> None:
+    """Create or update the private dataset CACHE_DATASET with the given local files.
+
+    Derived competition data (feature caches, fold files, predictions): it goes only to your
+    own private Kaggle dataset (allowed by CLAUDE.md rule 3), never to git or the web.
+    """
+    ds_dir = JOBS_ROOT / "datasets" / CACHE_DATASET
+    if ds_dir.exists():
+        shutil.rmtree(ds_dir)
+    ds_dir.mkdir(parents=True)
+    for p in paths:
+        if not p.is_file():
+            raise SystemExit(f"{p} not found")
+        try:  # a hard link: no copy of large files, and the CLI sees a plain file
+            os.link(p, ds_dir / p.name)
+        except OSError:
+            shutil.copy2(p, ds_dir / p.name)
+    meta = {
+        "title": CACHE_DATASET,
+        "id": f"{username()}/{CACHE_DATASET}",
+        "licenses": [{"name": "other"}],
+        "description": "Private derived data for this repository's Kaggle CPU jobs.",
+    }
+    (ds_dir / "dataset-metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    exists = "ready" in kaggle("datasets", "status", meta["id"], check=False)
+    if exists:
+        out = kaggle("datasets", "version", "-p", str(ds_dir), "-m", git_info()["git_commit"], "-q")
+    else:
+        out = kaggle("datasets", "create", "-p", str(ds_dir), "-q")
+    print(mask(out))
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument(
         "action",
-        choices=["build", "push", "status", "output", "submit", "list", "upload-model"],
+        choices=[
+            "build",
+            "push",
+            "status",
+            "output",
+            "submit",
+            "list",
+            "upload-model",
+            "upload-cache",
+        ],
     )
     p.add_argument("job", nargs="?")
+    p.add_argument("files", nargs="*", help="upload-cache: local files to upload")
     p.add_argument("--yes", action="store_true", help="confirm a submission (human decision)")
     p.add_argument("-m", "--message", default="", help="submission message")
     p.add_argument("--models", action="store_true", help="output: also download .onnx models")
@@ -617,6 +685,9 @@ def main(argv: list[str] | None = None) -> int:
         if not cmds or cmds.commands[0][-1] != "model.npz":
             raise SystemExit("usage: upload-model <exp>  (an exp with a local-model submit job)")
         upload_model(exp, cmds.commands[0][2])
+        return 0
+    if a.action == "upload-cache":
+        upload_cache([Path(x) for x in [a.job, *a.files] if x])
         return 0
     if a.job not in JOBS:
         raise SystemExit(f"unknown job {a.job!r}; see `list`")

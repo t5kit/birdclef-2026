@@ -12,6 +12,8 @@ This repository is public: everything committed must be safe to show to the worl
 3. **Never commit or send out competition data.** No audio, no CSV contents, no feature caches,
    no OOF predictions. Do not paste audio or table contents into an LLM or the web. Allowed:
    metadata (counts, sizes, label distributions), scores and error logs.
+   "Send out" means git, LLMs and the web. Your own private Kaggle datasets and notebook
+   outputs are not "out": feature caches and OOF predictions may go there for Kaggle jobs.
 4. **Never commit secrets or personal details** (`kaggle.json`, API keys, tokens, account names,
    local absolute paths).
 5. **Ask before using GPU time or submitting to Kaggle** (free GPU quota is limited).
