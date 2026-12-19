@@ -397,6 +397,23 @@ the exp004 fold teachers on the unlabeled soundscapes (all 23 sites) helped far 
   916e409; exp001-exp004 were submitted with the clip, so part of exp006's LB change may be
   the fix.
 
+## Tried and dropped: pseudo-labels on the unlabeled soundscapes (2026-12-19)
+
+Screened with `python -m birdclef.pseudo` on a Kaggle CPU notebook (4.5 h). Teachers: the
+exp004 fold models, applied to 10,592 unlabeled soundscapes. Each fold adds 30,000 pseudo
+rows with hard labels (p > 0.5) and confidence weights w * |2p - 1| to the exp004 training set
+(logreg C=0.5, Perch blend w=8, post-processing; no priors).
+
+| pseudo weight | site trainable | species trainable |
+|---|---|---|
+| none (fast-CV baseline) | 0.875 | 0.918 |
+| 1 | 0.868 | 0.904 |
+| 3 | 0.874 | 0.896 |
+
+Both weights are worse on both yardsticks, so pseudo-labels are dropped. A likely reason: the
+teacher is the same linear head on the same embeddings, so the pseudo rows add little new
+information and reinforce its mistakes.
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests
@@ -418,6 +435,6 @@ the exp004 fold teachers on the unlabeled soundscapes (all 23 sites) helped far 
 ## Ideas backlog
 
 - Pretrained bioacoustic embeddings (check licenses: must allow commercial use per the rules)
-- Pseudo-labeling the unlabeled soundscapes
+- Pseudo-labeling the unlabeled soundscapes (tried with a linear teacher: dropped)
 - Check float32 probability saturation in the plain logreg (ties at 0 / 1)
 - Site/time-of-day priors from soundscape file names
