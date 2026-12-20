@@ -1,3 +1,5 @@
+![birdclef-2026: a reproducible solution pipeline for BirdCLEF+ 2026](docs/images/banner.svg)
+
 # birdclef-2026
 
 A reproducible, pip-installable solution pipeline for
@@ -11,6 +13,8 @@ Each step is one command, every experiment is a YAML file, and every run is logg
 Perch v2 embeddings and logits, one logistic regression per species, temporal smoothing and
 site / hour-of-day priors. Training runs on a laptop CPU; inference is a CPU-only Kaggle
 notebook (about 47 minutes for 600 files). See [Reproduce the best submission](#reproduce-the-best-submission-exp006).
+
+![How exp006 predicts: soundscape, Perch v2, logistic regression, smoothing, site and hour priors, submission](docs/images/pipeline.svg)
 
 > This repository was created in connection with participation in the Kaggle competition
 > BirdCLEF+ 2026. It is not affiliated with or endorsed by the organizers.
@@ -80,6 +84,7 @@ experiments/
   strategy.md          plan, decisions, what worked and what did not
 notebooks/README.md    how the offline Kaggle submission notebook is built
 scripts/kaggle_job.py  run the package as private Kaggle notebooks; submit
+scripts/make_readme_images.py  draws docs/images/ (no competition data)
 tests/                 synthetic data + end-to-end tests
 ```
 
@@ -125,6 +130,8 @@ species. Scores are ROC-AUC over the species that have training data in each fol
 | exp003 | + temporal smoothing and file-level max | 0.658 | 0.904 | 0.912 | 0.922 |
 | exp004 | + labeled soundscape windows weighted 10x | 0.675 | 0.918 | 0.920 | 0.923 |
 | exp006 | + site / hour-of-day priors | 0.678 | 0.947 | **0.927** | **0.925** |
+
+![Leaderboard scores from exp000 to exp006: public 0.715 to 0.927, private 0.705 to 0.925](docs/images/results.svg)
 
 The site CV column is pooled over all species; the species CV column is trainable species.
 

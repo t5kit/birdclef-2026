@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="330" viewBox="0 0 1200 330" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#666666"/></marker></defs>
+<rect x="1" y="1" width="1198" height="328" rx="12" fill="#ffffff" stroke="#e3e3e3"/>
+<text x="24.0" y="40.0" font-size="19" font-weight="600" fill="#191919" text-anchor="start" >How exp006 predicts (inference: CPU only, about 47 min for 600 files)</text>
+<rect x="24.0" y="64" width="172.0" height="104" rx="10" fill="#f6f6f6" stroke="#cfcfcf" stroke-width="1.5"/>
+<text x="110.0" y="98.0" font-size="19" font-weight="700" fill="#191919" text-anchor="middle" >Soundscape</text>
+<text x="110.0" y="126.0" font-size="16" font-weight="400" fill="#666666" text-anchor="middle" >1 min, 32 kHz</text>
+<text x="110.0" y="150.0" font-size="16" font-weight="400" fill="#666666" text-anchor="middle" >12 windows of 5 s</text>
+<rect x="220.0" y="64" width="172.0" height="104" rx="10" fill="#f6f6f6" stroke="#cfcfcf" stroke-width="1.5"/>
+<text x="306.0" y="98.0" font-size="19" font-weight="700" fill="#191919" text-anchor="middle" >Perch v2</text>
+<text x="306.0" y="126.0" font-size="16" font-weight="400" fill="#666666" text-anchor="middle" >ONNX Runtime, CPU</text>
+<text x="306.0" y="150.0" font-size="16" font-weight="400" fill="#666666" text-anchor="middle" >embedding + logits</text>
+<line x1="198.0" y1="116.0" x2="217.0" y2="116.0" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="416.0" y="64" width="172.0" height="104" rx="10" fill="#eef5fd" stroke="#257de0" stroke-width="1.5"/>
+<text x="502.0" y="98.0" font-size="19" font-weight="700" fill="#191919" text-anchor="middle" >Classifier</text>
+<text x="502.0" y="126.0" font-size="16" font-weight="400" fill="#666666" text-anchor="middle" >logistic regression</text>
+<text x="502.0" y="150.0" font-size="16" font-weight="400" fill="#666666" text-anchor="middle" >+ Perch logits × 8</text>
+<line x1="394.0" y1="116.0" x2="413.0" y2="116.0" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="612.0" y="64" width="172.0" height="104" rx="10" fill="#f6f6f6" stroke="#cfcfcf" stroke-width="1.5"/>
+<text x="698.0" y="98.0" font-size="19" font-weight="700" fill="#191919" text-anchor="middle" >Smoothing</text>
+<text x="698.0" y="126.0" font-size="16" font-weight="400" fill="#666666" text-anchor="middle" >neighbour windows</text>
+<text x="698.0" y="150.0" font-size="16" font-weight="400" fill="#666666" text-anchor="middle" >+ file-level max</text>
+<line x1="590.0" y1="116.0" x2="609.0" y2="116.0" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="808.0" y="64" width="172.0" height="104" rx="10" fill="#eef5fd" stroke="#257de0" stroke-width="1.5"/>
+<text x="894.0" y="98.0" font-size="19" font-weight="700" fill="#191919" text-anchor="middle" >Priors</text>
+<text x="894.0" y="126.0" font-size="16" font-weight="400" fill="#666666" text-anchor="middle" >site and hour</text>
+<text x="894.0" y="150.0" font-size="16" font-weight="400" fill="#666666" text-anchor="middle" >from the file name</text>
+<line x1="786.0" y1="116.0" x2="805.0" y2="116.0" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="1004.0" y="64" width="172.0" height="104" rx="10" fill="#f6f6f6" stroke="#cfcfcf" stroke-width="1.5"/>
+<text x="1090.0" y="98.0" font-size="19" font-weight="700" fill="#191919" text-anchor="middle" >Submission</text>
+<text x="1090.0" y="126.0" font-size="16" font-weight="400" fill="#666666" text-anchor="middle" >234 species</text>
+<text x="1090.0" y="150.0" font-size="16" font-weight="400" fill="#666666" text-anchor="middle" >every 5 s</text>
+<line x1="982.0" y1="116.0" x2="1001.0" y2="116.0" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="416.0" y="222" width="564.0" height="84" rx="10" fill="#ffffff" stroke="#257de0" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="434.0" y="254.0" font-size="17" font-weight="700" fill="#191919" text-anchor="start" >Training (local CPU)</text>
+<text x="434.0" y="282.0" font-size="16" font-weight="400" fill="#666666" text-anchor="start" >train_audio + labeled soundscapes (weight 10)</text>
+<line x1="502.0" y1="220.0" x2="502.0" y2="172.0" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+<line x1="894.0" y1="220.0" x2="894.0" y2="172.0" stroke="#666666" stroke-width="2" marker-end="url(#arrow)"/>
+</svg>
