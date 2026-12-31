@@ -12,8 +12,9 @@ mono and resampled to 32 kHz. Each 5-second window goes through Perch v2 (Google
 2.0; ONNX Runtime, CPU), then a logistic regression per species blended with Perch's own
 logits, then smoothing between neighbouring windows of the same minute.
 
-Files: the tool model (`--model`, an .npz made by `birdclef export-tool`) and Perch v2
-(`perch_v2.onnx`, downloaded on first use into BIRDCLEF_HOME, default ~/.cache/birdclef).
+Files, downloaded on first use into BIRDCLEF_HOME (default ~/.cache/birdclef) and checked by
+SHA-256: the tool model (this repository's GitHub release, CC BY-NC-SA 4.0, non-commercial
+use only; or `--model`, an .npz made by `birdclef export-tool`) and Perch v2 (perch_v2.onnx).
 Formats: anything libsndfile reads (WAV, FLAC, OGG/Opus, MP3, AIFF, ...); other formats
 (M4A, AAC, ...) through ffmpeg when it is installed.
 """
@@ -115,19 +116,24 @@ def perch_path(explicit: str | None = None) -> Path:
 
 
 MODEL_NAME = "birdclef_pantanal.npz"
+# The tool model (CC BY-NC-SA 4.0, non-commercial use only), attached to a GitHub release.
+MODEL_URL = f"https://github.com/t5kit/birdclef-2026/releases/download/model-v1/{MODEL_NAME}"
+MODEL_SHA256 = "b8e23943b073e631286ad3880eafcfb385cf29b5008ff66ebfe338acbe113521"
 
 
 def model_path(explicit: str | None = None) -> Path:
-    """The tool model: --model, else BIRDCLEF_HOME, else outputs/tool/ (made by export-tool)."""
+    """The tool model: --model, else outputs/tool/ (made here by export-tool), else the
+    released one, downloaded once into BIRDCLEF_HOME."""
     if explicit:
         return Path(explicit)
-    for p in (home() / MODEL_NAME, Path("outputs") / "tool" / MODEL_NAME):
-        if p.exists():
-            return p
-    raise SystemExit(
-        f"tool model not found ({home() / MODEL_NAME} or outputs/tool/{MODEL_NAME}); "
-        "pass --model, or make it with `birdclef export-tool --exp exp004`"
-    )
+    local = Path("outputs") / "tool" / MODEL_NAME
+    if local.exists():
+        return local
+    if not (home() / MODEL_NAME).exists():
+        log(
+            "model weights: CC BY-NC-SA 4.0, non-commercial use only (trained on BirdCLEF+ 2026 data)"
+        )
+    return download(MODEL_URL, home() / MODEL_NAME, MODEL_SHA256)
 
 
 def load_tool_model(path: str | Path) -> dict:
@@ -392,7 +398,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", help="CSV path (default: standard output)")
     p.add_argument(
         "--model",
-        help=f"tool model .npz (default: BIRDCLEF_HOME/{MODEL_NAME}, then outputs/tool/{MODEL_NAME})",
+        help=f"tool model .npz (default: outputs/tool/{MODEL_NAME}, else download the release)",
     )
     p.add_argument("--perch", help="perch_v2.onnx or its folder (default: download on first use)")
     p.add_argument(
@@ -411,7 +417,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="long: one row per window and species; wide: one column per species",
     )
     p.add_argument("--threads", type=int, default=0, help="CPU threads for Perch (0 = all)")
-    p.add_argument("--download-only", action="store_true", help="fetch Perch v2 and exit")
+    p.add_argument(
+        "--download-only", action="store_true", help="fetch Perch v2 and the model, then exit"
+    )
     return p
 
 
@@ -419,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     onnx_path = perch_path(a.perch)
     if a.download_only:
-        log(f"Perch v2 ready: {onnx_path}")
+        log(f"ready: {onnx_path}, {model_path(a.model)}")
         return 0
     if not a.inputs:
         build_parser().error("give at least one audio file or folder")

@@ -156,3 +156,15 @@ def test_download_checks_sha256(tmp_path):
     with pytest.raises(SystemExit):
         tool.download(src.as_uri(), tmp_path / "bad.onnx", "0" * 64)
     assert not (tmp_path / "bad.onnx").exists()
+
+
+def test_model_path_downloads_release(tmp_path, monkeypatch):
+    src = tmp_path / "release.npz"
+    src.write_bytes(b"model bytes")
+    monkeypatch.chdir(tmp_path)  # no outputs/tool/ here
+    monkeypatch.setenv("BIRDCLEF_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(tool, "MODEL_URL", src.as_uri())
+    monkeypatch.setattr(tool, "MODEL_SHA256", hashlib.sha256(b"model bytes").hexdigest())
+    got = tool.model_path()
+    assert got == tmp_path / "home" / tool.MODEL_NAME and got.read_bytes() == b"model bytes"
+    assert tool.model_path("given.npz").name == "given.npz"
