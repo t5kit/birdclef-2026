@@ -14,10 +14,70 @@ Perch v2 embeddings and logits, one logistic regression per species, temporal sm
 site / hour-of-day priors. Training runs on a laptop CPU; inference is a CPU-only Kaggle
 notebook (about 47 minutes for 600 files). See [Reproduce the best submission](#reproduce-the-best-submission-exp006).
 
+To identify species in your own recordings, see [Use it as a tool](#use-it-as-a-tool).
+
 ![How exp006 predicts: soundscape, Perch v2, logistic regression, smoothing, site and hour priors, submission](docs/images/pipeline.svg)
 
 > This repository was created in connection with participation in the Kaggle competition
 > BirdCLEF+ 2026. It is not affiliated with or endorsed by the organizers.
+
+## Use it as a tool
+
+`birdclef-predict` takes audio files or folders and writes, for every 5 seconds, the species
+that are likely calling and their probability. It runs on a normal laptop CPU (about one
+second per minute of audio on a 12-core laptop).
+
+```bash
+# Python 3.11+. Installs the `birdclef-predict` command.
+uv tool install "birdclef-2026[perch] @ git+https://github.com/t5kit/birdclef-2026"
+# or: pip install "birdclef-2026[perch] @ git+https://github.com/t5kit/birdclef-2026"
+
+birdclef-predict recording.wav -o predictions.csv
+birdclef-predict recordings/ -o predictions.csv          # folders are searched recursively
+```
+
+On first use it downloads Perch v2 (about 410 MB) and the model weights (1.6 MB) into
+`~/.cache/birdclef` (change with `BIRDCLEF_HOME`) and checks both by SHA-256.
+
+The output has one row per 5-second window and species:
+
+| file | start_sec | end_sec | species_code | scientific_name | common_name | class | probability |
+|---|---|---|---|---|---|---|---|
+| recording.wav | 0.00 | 5.00 | … | … | … | Aves | 0.23 |
+
+- **Formats**: WAV, FLAC, OGG/Opus, MP3, AIFF and more; M4A, AAC and others when
+  [ffmpeg](https://ffmpeg.org) is installed. Any length, sample rate and number of channels
+  (mixed to mono and resampled to 32 kHz; recordings below 24 kHz miss high sounds).
+- **Options**: `--min-prob` (default 0.1) and `--top-k` (default 5 per window) choose which
+  rows to keep; `--format wide` writes one column per species instead; `--threads` limits
+  CPU use.
+- **Reading the probabilities**: they are calibrated on recording sites the model has not
+  seen. In that test, 0.2 or more was right about 77% of the time and 0.1 or more about
+  half of the time. Check a sample of your own recordings before relying on a threshold.
+
+### What it can and cannot do
+
+It knows **234 species of the Brazilian Pantanal**: 162 birds, 35 amphibians, 28 insects,
+8 mammals and 1 reptile, tuned on soundscapes recorded there. Any other sound will be reported
+as one of these 234, so for recordings from elsewhere a global model is the better choice.
+28 of the species have no focal recordings in the training data, only soundscape labels, and
+are detected less reliably.
+
+| | this tool | [BirdNET](https://github.com/birdnet-team/BirdNET-Analyzer) | [Perch v2](https://www.kaggle.com/models/google/bird-vocalization-classifier) |
+|---|---|---|---|
+| Species | 234, Pantanal only | about 6,500 worldwide, mostly birds | about 15,000 taxa worldwide |
+| Non-birds | 72 species (frogs, insects, mammals) | few | many |
+| Output | probabilities calibrated on Pantanal soundscapes | confidence scores | uncalibrated scores |
+| Weights license | CC BY-NC-SA 4.0 | CC BY-NC-SA 4.0 | Apache 2.0 |
+
+### Licenses
+
+- Code: Apache-2.0.
+- Model weights ([release `model-v1`](https://github.com/t5kit/birdclef-2026/releases/tag/model-v1)):
+  **CC BY-NC-SA 4.0, non-commercial use only**, because they were trained on the BirdCLEF+
+  2026 data. They contain no audio, labels or site statistics.
+- Perch v2: Apache-2.0, by Google; the ONNX export is downloaded from
+  [justinchuby/Perch-onnx](https://huggingface.co/justinchuby/Perch-onnx).
 
 ## Data
 
@@ -76,6 +136,7 @@ src/birdclef/
   postprocess.py       temporal smoothing and file-level max
   priors.py            site / hour-of-day priors from soundscape file names
   predict.py           soundscapes -> submission.csv (CPU only)
+  tool.py              `birdclef-predict`: any audio -> species every 5 s (CSV)
   pseudo.py            pseudo-label screening (tried, not used)
   cnn/                 Perch-distilled CNN on GPU (tried, not used)
   evaluation/          metric and CV split (frozen)
