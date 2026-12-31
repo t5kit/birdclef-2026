@@ -6,6 +6,7 @@
   birdclef train --exp <yaml> [--no-cv] cross-validate, log the result, fit the final model
   birdclef predict --exp <yaml>         soundscapes folder -> submission.csv
   birdclef results                      list logged experiments
+  birdclef export-tool --exp <yaml>     model.npz -> tool model for `birdclef-predict`
 
 Common option: --paths kaggle (default: local). --exp / --paths accept short names or file paths.
 """
@@ -145,6 +146,16 @@ def cmd_predict(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export_tool(args: argparse.Namespace) -> int:
+    from birdclef.tool import export_tool_model
+
+    cfg = load_config(args.exp, paths=args.paths)
+    src = Path(args.model) if args.model else cfg.experiment_dir / "model.npz"
+    out = Path(args.output) if args.output else cfg.output_root / "tool" / "birdclef_pantanal.npz"
+    print(f"[export-tool] {export_tool_model(cfg, src, out)}")
+    return 0
+
+
 def cmd_results(args: argparse.Namespace) -> int:
     from birdclef.tracking import load_results
 
@@ -202,6 +213,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model", help="model.joblib path (default: outputs/<exp>/model.joblib)")
     p.add_argument("--n-jobs", type=int, default=1)
     add("results", cmd_results)
+    p = add("export-tool", cmd_export_tool, exp=True)
+    p.add_argument("--model", help="model.npz (default: outputs/<exp>/model.npz)")
+    p.add_argument("--output", help="default: outputs/tool/birdclef_pantanal.npz")
     return parser
 
 

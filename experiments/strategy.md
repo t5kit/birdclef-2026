@@ -414,6 +414,21 @@ Both weights are worse on both yardsticks, so pseudo-labels are dropped. A likel
 teacher is the same linear head on the same embeddings, so the pseudo rows add little new
 information and reinforce its mistakes.
 
+## Tool: `birdclef-predict` (2027-01-01)
+
+A command that turns any audio files or folders into species probabilities every 5 seconds
+(`src/birdclef/tool.py`). The tool model is exp004 (no site / hour priors: they are label
+counts and only apply to the competition's sites), made with `birdclef export-tool`.
+
+- Matches `birdclef predict` on 1-minute soundscapes (max abs difference 5e-6).
+- Audio is read in 1-minute chunks, so smoothing and the file-level max see the same context
+  as in training, and long recordings do not fill memory.
+- The raw outputs are rankings, not probabilities: on the site-fold OOF about 45 species per
+  window are above 0.5, against 4.2 true ones (class-balanced training). One global
+  sigmoid(a * logit + b), fit on the site-fold OOF (a = 0.35, b = -3.76), keeps every ranking.
+  After it, on held-out windows: p >= 0.1 gives 2.2 species per window at precision 0.47,
+  p >= 0.2 gives 0.6 at precision 0.77. The default `--min-prob` is 0.1.
+
 ## Status
 
 - [x] Scaffold: config, CLI, metric, CV split, baseline, synthetic end-to-end tests

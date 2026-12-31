@@ -29,6 +29,7 @@ train = [
 
 [project.scripts]
 birdclef = "birdclef.cli:main"
+birdclef-predict = "birdclef.tool:main"
 
 [dependency-groups]
 dev = [

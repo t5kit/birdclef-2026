@@ -99,7 +99,8 @@ class PerchV2:
 
     Runs the ONNX export (justinchuby/Perch-onnx, Apache 2.0) with ONNX Runtime: it matches
     the TensorFlow SavedModel to ~1e-5 and is 2-3x faster on CPU. `model_dir` holds
-    perch_v2.onnx and labels.csv (from the Kaggle model's assets).
+    perch_v2.onnx and labels.csv (from the Kaggle model's assets). With `target_col` (Perch's
+    column of each target species, -1 if unknown) labels.csv is not needed.
     """
 
     in_main_process = True
@@ -110,7 +111,8 @@ class PerchV2:
         sample_rate: int,
         *,
         model_dir: str | Path,
-        target_names: list[str],
+        target_names: list[str] | None = None,
+        target_col: np.ndarray | None = None,
         batch_size: int = 32,
         threads: int = 0,
     ) -> None:
@@ -124,8 +126,10 @@ class PerchV2:
         self._session = ort.InferenceSession(
             str(model_dir / "perch_v2.onnx"), opts, providers=["CPUExecutionProvider"]
         )
-        perch_names = (model_dir / "labels.csv").read_text().splitlines()[1:]
-        self.target_col = perch_target_index(perch_names, target_names)
+        if target_col is None:
+            perch_names = (model_dir / "labels.csv").read_text().splitlines()[1:]
+            target_col = perch_target_index(perch_names, target_names or [])
+        self.target_col = np.asarray(target_col, dtype=int)
         self.known = self.target_col >= 0
         self.batch_size = batch_size
 
