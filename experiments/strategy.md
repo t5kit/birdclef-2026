@@ -428,6 +428,9 @@ counts and only apply to the competition's sites), made with `birdclef export-to
   sigmoid(a * logit + b), fit on the site-fold OOF (a = 0.35, b = -3.76), keeps every ranking.
   After it, on held-out windows: p >= 0.1 gives 2.2 species per window at precision 0.47,
   p >= 0.2 gives 0.6 at precision 0.77. The default `--min-prob` is 0.1.
+- Published: model weights on the GitHub release `model-v1` (CC BY-NC-SA 4.0, downloaded
+  and checked by SHA-256 on first use), a "Use it as a tool" README section, and a Colab demo
+  (`notebooks/try_birdclef_predict.ipynb`) that ran end to end on Colab.
 
 ## Status
 
@@ -451,6 +454,7 @@ counts and only apply to the competition's sites), made with `birdclef export-to
 - [x] exp006 late submission: public 0.927, private 0.925 (best)
 - [x] Pseudo-labels screened on a Kaggle CPU notebook: dropped
 - [x] README: results table and step-by-step reproduction of exp006
+- [x] `birdclef-predict` tool, release `model-v1`, Colab demo (runs end to end on Colab)
 
 ## Ideas backlog
 
