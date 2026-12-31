@@ -27,6 +27,9 @@ To identify species in your own recordings, see [Use it as a tool](#use-it-as-a-
 that are likely calling and their probability. It runs on a normal laptop CPU (about one
 second per minute of audio on a 12-core laptop).
 
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/t5kit/birdclef-2026/blob/main/notebooks/try_birdclef_predict.ipynb)
+Try it without installing anything: upload recordings in Colab and download the CSV.
+
 ```bash
 # Python 3.11+. Installs the `birdclef-predict` command.
 uv tool install "birdclef-2026[perch] @ git+https://github.com/t5kit/birdclef-2026"
@@ -144,6 +147,7 @@ experiments/
   results.jsonl        one line per run
   strategy.md          plan, decisions, what worked and what did not
 notebooks/README.md    how the offline Kaggle submission notebook is built
+notebooks/try_birdclef_predict.ipynb  Colab demo of `birdclef-predict`
 scripts/kaggle_job.py  run the package as private Kaggle notebooks; submit
 scripts/make_readme_images.py  draws docs/images/ (no competition data)
 tests/                 synthetic data + end-to-end tests
